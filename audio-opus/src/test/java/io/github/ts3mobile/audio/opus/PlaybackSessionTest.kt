@@ -27,6 +27,31 @@ class PlaybackSessionTest {
         }
     }
 
+    @Test fun recoveredUnstartedOutputRetiresWhenNoNewSpeechArrivesWithinIdleWindow() {
+        Fixture().use { fixture ->
+            fixture.routeReady = false
+            fixture.feed(0)
+            fixture.session.tick(60 * MS)
+            val first = fixture.outputs.single()
+            assertEquals(1, fixture.creations)
+
+            first.routeReady = true
+            fixture.routeReady = true
+            fixture.session.tick(200 * MS)
+            assertFalse(first.closed)
+            fixture.session.tick(699 * MS)
+            assertFalse(first.closed)
+            fixture.session.tick(700 * MS)
+            assertTrue(first.closed)
+            assertEquals(null, fixture.session.output)
+
+            fixture.feed(1000 * MS)
+            fixture.session.tick(1060 * MS)
+            assertEquals(2, fixture.creations)
+            assertTrue(fixture.outputs.last().accepted.isNotEmpty())
+        }
+    }
+
     @Test fun losingBluetoothRouteDuringRecoveryRetiresOutputBeforeAnyFurtherWrite() {
         Fixture().use { fixture ->
             fixture.feed(0)
@@ -72,13 +97,13 @@ class PlaybackSessionTest {
             fixture.defaultRoutedKind = AudioRouteKind.BLUETOOTH
             for (phrase in 0 until 4) {
                 val baseMs = phrase * 3_500L
-                for (packet in 0 until 6) {
-                    val now = (baseMs + packet * 20L) * MS
-                    fixture.feed(now)
+                for (tick in 0L..20L) {
+                    val now = (baseMs + tick * 10L) * MS
+                    if (tick <= 10L && tick % 2L == 0L) fixture.feed(now) else fixture.session.tick(now)
                     fixture.outputs.lastOrNull()?.let { it.playbackHead = it.acceptedFrames }
                 }
                 for (idleStep in 1..25) {
-                    val now = (baseMs + 120L + idleStep * 100L) * MS
+                    val now = (baseMs + 200L + idleStep * 100L) * MS
                     fixture.outputs.lastOrNull()?.let { it.playbackHead = it.acceptedFrames }
                     fixture.session.tick(now)
                 }
@@ -199,6 +224,25 @@ class PlaybackSessionTest {
             fixture.session.tick(1060 * MS)
             assertEquals(1, fixture.creations)
             first.failClose = false
+        }
+    }
+
+    @Test fun aLateWorkerDoesNotSpendRecoveryBudgetWhenThePlaybackHeadHasAdvanced() {
+        Fixture().use { fixture ->
+            fixture.blockWrites = true
+            fixture.feed(0)
+            fixture.session.tick(60 * MS)
+            val output = fixture.outputs.single()
+            output.writeResults.addAll(listOf(240, 0))
+            fixture.session.tick(70 * MS)
+            assertEquals(240L, output.acceptedFrames)
+            output.playbackHead = 240
+            output.maxWriteSamples = Int.MAX_VALUE
+            fixture.session.tick(180 * MS)
+            assertEquals(480L, output.acceptedFrames)
+            assertEquals(1, fixture.creations)
+            assertEquals(0L, fixture.queue.budget.stats.outputFailures.get())
+            assertEquals(PlaybackStatus.PLAYING, fixture.session.status)
         }
     }
 
