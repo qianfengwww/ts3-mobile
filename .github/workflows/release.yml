@@ -1,0 +1,119 @@
+name: Publish APK Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: 'Release tag to create or update (for example v1.3.0-bt-fix.1)'
+        required: true
+        default: 'v1.3.0-bt-fix.1'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build and Publish APK Release
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check repository privacy
+        shell: pwsh
+        run: ./tools/check-repository-privacy.ps1
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@40fd30fb8d7440372e1316f5d1809ec01dcd3699 # v4.0.1
+        with:
+          packages: platform-tools
+
+      - name: Install Android NDK and build tools
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.0.12077973" "cmake;3.22.1"
+
+      - name: Set up Gradle cache
+        uses: gradle/actions/setup-gradle@9c971963bec38e04b3d30dcc455b5382be2fdbfb # v6.3.0
+        with:
+          cache-read-only: true
+
+      - name: Test, assemble, and verify signed APKs
+        shell: bash
+        run: |
+          tag="${{ github.event.inputs.tag_name || github.ref_name }}"
+          version_label="${tag#v}"
+          out_dir="$RUNNER_TEMP/release-assets"
+          mkdir -p "$out_dir"
+
+          ./gradlew \
+            quality \
+            :ts3-protocol:test \
+            :audio-opus:testDebugUnitTest \
+            :app:testDebugUnitTest \
+            :app:assembleDebug \
+            --max-workers=2 \
+            --no-build-cache \
+            --stacktrace
+
+          std_apk="$out_dir/ts3-mobile-${version_label}-debug.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "$std_apk"
+
+          ./gradlew :app:assembleDebug -PdebugApplicationIdSuffix=.debug --max-workers=2 --no-build-cache --stacktrace
+          coexist_apk="$out_dir/ts3-mobile-${version_label}-coexist-debug.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "$coexist_apk"
+
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$std_apk"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$coexist_apk"
+
+          (cd "$out_dir" && sha256sum "$(basename "$coexist_apk")" "$(basename "$std_apk")" > SHA256SUMS.txt)
+          cat "$out_dir/SHA256SUMS.txt"
+
+          cat > "$RUNNER_TEMP/release-notes.md" <<EOF
+          基于上游最新 **TS3 Mobile 1.3.0 (\`versionCode 17\`)** 构建的蓝牙耳机语音播放卡顿修复版（Commit \`${GITHUB_SHA::7}\`）。
+
+          ### 安装包下载说明
+          - **\`$(basename "$coexist_apk")\`（推荐）**
+            - 包名：\`io.github.ts3mobile.app.debug\`
+            - **可与手机上已安装的官方正式版并存安装**，无需卸载原版即可直接对比测试。
+          - **\`$(basename "$std_apk")\`**
+            - 包名：\`io.github.ts3mobile.app\`（Debug 签名；若手机已装官方正式版签名 APK，请先卸载原版或直接安装上方的 \`coexist\` 共存版）。
+
+          ### 核心修复内容（仅针对蓝牙路由生效，不影响有线耳机/扬声器低延迟）
+          1. **蓝牙禁用低延迟并放大缓冲**：蓝牙路由下 \`AudioTrack\` 默认切换为 \`PERFORMANCE_MODE_NONE\`（\`OUTPUT_PERFORMANCE_MODE = 0\`），缓冲区按 \`4 * minBufferSize\` 放大至 \`160–240ms\`（API 31+ 启动阈值 \`50ms\`），消除高频 \`OUTPUT_UNDERRUNS\` 与 \`ZERO_WRITES\`。
+          2. **抑制对话间隙输出轨频繁销毁重建**：蓝牙路由空闲保留窗口延长至 \`35s\`，停顿满 \`60ms\` 后结算 talkspurt 并按 \`50ms\` 低水位补充静音帧保活，消除每 2–5 秒一次的 \`OUTPUT_RETIRED\` -> \`OUTPUT_CREATED\` 重建吞字与 \`PCM_RESET_DROPPED\`；蓝牙断开仍立即静音回收。
+          3. **播放线程实时优先级与活跃播放唤醒锁**：播放线程设置 \`Process.THREAD_PRIORITY_URGENT_AUDIO\`；已连接且正在播放语音期间自动持有有界 \`PARTIAL_WAKE_LOCK\`（空闲/静音/断连立即释放），抑制息屏调度停顿（\`WORKER_GAP_NS\`）。
+          4. **蓝牙抗抖动余量**：蓝牙路由下接收队列输入驻留上限放宽至 \`150ms\`，\`BALANCED\` 档自适应抖动范围调整为 \`80ms\`（\`60–150ms\`）。
+
+          ### SHA-256 校验值
+          \`\`\`text
+          $(cat "$out_dir/SHA256SUMS.txt")
+          \`\`\`
+          EOF
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          tag="${{ github.event.inputs.tag_name || github.ref_name }}"
+          out_dir="$RUNNER_TEMP/release-assets"
+          if gh release view "$tag" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload "$tag" "$out_dir"/*.apk "$out_dir/SHA256SUMS.txt" --clobber --repo "${{ github.repository }}"
+            gh release edit "$tag" --title "TS3 Mobile 1.3.0 蓝牙修复版 ($tag)" --notes-file "$RUNNER_TEMP/release-notes.md" --repo "${{ github.repository }}"
+          else
+            gh release create "$tag" "$out_dir"/*.apk "$out_dir/SHA256SUMS.txt" \
+              --target "${{ github.sha }}" \
+              --title "TS3 Mobile 1.3.0 蓝牙修复版 ($tag)" \
+              --notes-file "$RUNNER_TEMP/release-notes.md" \
+              --repo "${{ github.repository }}"
+          fi

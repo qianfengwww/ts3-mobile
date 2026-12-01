@@ -92,6 +92,35 @@ class PlaybackSessionTest {
         }
     }
 
+    @Test fun bluetoothMultiPhraseConversationRetainsSingleOutputAndDropsImmediatelyOnRouteLoss() {
+        Fixture().use { fixture ->
+            fixture.defaultRoutedKind = AudioRouteKind.BLUETOOTH
+            for (phrase in 0 until 4) {
+                val baseMs = phrase * 3_500L
+                for (tick in 0L..20L) {
+                    val now = (baseMs + tick * 10L) * MS
+                    if (tick <= 10L && tick % 2L == 0L) fixture.feed(now) else fixture.session.tick(now)
+                    fixture.outputs.lastOrNull()?.let { it.playbackHead = it.acceptedFrames }
+                }
+                for (idleStep in 1..25) {
+                    val now = (baseMs + 200L + idleStep * 100L) * MS
+                    fixture.outputs.lastOrNull()?.let { it.playbackHead = it.acceptedFrames }
+                    fixture.session.tick(now)
+                }
+            }
+            val output = fixture.outputs.single()
+            assertFalse(output.closed)
+            assertEquals(1, fixture.creations)
+            assertEquals(0L, fixture.queue.budget.stats.counters()[AudioReceiveCounter.PCM_RESET_DROPPED])
+            assertEquals(0L, fixture.queue.budget.stats.counters()[AudioReceiveCounter.SEQUENCE_SKIPPED])
+
+            output.routeReady = false
+            fixture.session.tick(15_000L * MS)
+            assertTrue(output.closed)
+            assertEquals(PlaybackStatus.BUFFERING, fixture.session.status)
+        }
+    }
+
     @Test fun changingProfileReleasesOldOutputAndAppliesNewDelayToFreshSpeech() {
         Fixture().use { fixture ->
             fixture.feed(0L)
@@ -344,6 +373,7 @@ class PlaybackSessionTest {
         var blockWrites = false
         var mayWrite = true
         var routeReady = true
+        var defaultRoutedKind: AudioRouteKind? = null
         private var sequence = 0
         val session =
             PlaybackSession(
@@ -358,6 +388,7 @@ class PlaybackSessionTest {
                     check(!factoryFails) { "Synthetic output creation failure" }
                     FakePlaybackOutput().also {
                         it.routeReady = routeReady
+                        it.routedKind = defaultRoutedKind
                         if (blockWrites) it.maxWriteSamples = 0
                         outputs += it
                     }

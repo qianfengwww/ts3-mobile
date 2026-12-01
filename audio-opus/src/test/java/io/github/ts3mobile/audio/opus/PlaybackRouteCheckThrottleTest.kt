@@ -286,6 +286,39 @@ class PlaybackRouteCheckThrottleTest {
         assertEquals(1, unsafeCallbacks)
     }
 
+    @Test fun lowLatencySystemTrackRequestsSingleUpgradeOutsideLockWhenBluetoothAppears() {
+        val guard = BluetoothPlaybackGuard()
+        val outputLock = Any()
+        var nowMs = 0L
+        var deviceType = AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
+        val recordedVolumes = mutableListOf<Float>()
+        var upgrades = 0
+        var upgradeHeldLock = false
+        val controller =
+            PlaybackRouteController(
+                routeGuard = guard,
+                lock = outputLock,
+                clockMs = { nowMs },
+                readRoutedDeviceType = { deviceType },
+                setTrackVolume = { recordedVolumes += it },
+                onUnsafeRoute = {},
+                requiresBluetoothUpgrade = { it == AudioRouteKind.BLUETOOTH },
+                onBluetoothUpgradeRequired = {
+                    upgradeHeldLock = Thread.holdsLock(outputLock)
+                    upgrades++
+                },
+            )
+        controller.initializeVolume()
+
+        assertFalse(controller.isRouteReady())
+        assertTrue(guard.expectsBluetooth())
+        assertEquals(1, upgrades)
+        assertFalse("upgrade callback must run outside outputLock", upgradeHeldLock)
+        assertEquals(listOf(0f), recordedVolumes)
+        assertEquals(0, controller.writeGuarded { error("must not write to low-latency Bluetooth track") })
+        assertEquals(1, upgrades)
+    }
+
     private class ControlledOutput(
         private val controller: PlaybackRouteController,
     ) : PlaybackOutput {

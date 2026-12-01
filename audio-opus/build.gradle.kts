@@ -6,7 +6,7 @@ plugins {
 
 val apmExperimentRoot = providers.gradleProperty("apmExperimentRoot").orNull
 val opusSourceArchive = providers.gradleProperty("opusSourceArchive").orNull
-val bluetoothStandardOutputExperiment = providers.gradleProperty("bluetoothStandardOutputExperiment").orNull?.toBooleanStrict() ?: false
+val bluetoothStandardOutputExperiment = providers.gradleProperty("bluetoothStandardOutputExperiment").orNull?.toBooleanStrict() ?: true
 
 android {
     namespace = "io.github.ts3mobile.audio.opus"

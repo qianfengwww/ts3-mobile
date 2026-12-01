@@ -13,16 +13,20 @@ import kotlin.math.max
 
 internal class AndroidPlaybackOutput(
     preferredDevice: AudioDeviceInfo?,
-    onRoutingChanged: (AndroidPlaybackOutput) -> Unit,
+    private val onRoutingChanged: (AndroidPlaybackOutput) -> Unit,
     private val routeGuard: BluetoothPlaybackGuard,
     private val onUnsafeRoute: (AndroidPlaybackOutput) -> Unit,
     private val stats: ReceiveStats? = null,
-    standardBluetoothExperiment: Boolean = false,
+    private val standardBluetoothExperiment: Boolean = true,
 ) : PlaybackOutput {
     private val track: AudioTrack
     private val routingListener: AudioRouting.OnRoutingChangedListener
     private val outputLock = Any()
     private val routeController: PlaybackRouteController
+    private val bluetoothExpected =
+        routeGuard.expectsBluetooth() ||
+            preferredDevice?.let { AudioRouteDevices.routeKindForDeviceType(it.type) } == AudioRouteKind.BLUETOOTH
+    private val useStandardBluetoothTrack = bluetoothExpected && standardBluetoothExperiment
     private var reportedUnderruns = 0
     private var performanceModeObserved = false
 
@@ -39,7 +43,8 @@ internal class AndroidPlaybackOutput(
                 AudioFormat.ENCODING_PCM_16BIT,
             )
         check(minimumBytes > 0) { "Unable to determine audio buffer size: $minimumBytes" }
-        val performanceMode = playbackPerformanceMode(routeGuard.expectsBluetooth(), standardBluetoothExperiment)
+        val performanceMode = playbackPerformanceMode(bluetoothExpected, standardBluetoothExperiment)
+        val bufferSizeBytes = playbackBufferSizeBytes(minimumBytes, useStandardBluetoothTrack)
         track =
             AudioTrack.Builder()
                 .setAudioAttributes(voicePlaybackAudioAttributes(routeGuard.expectsBluetoothCall()))
@@ -50,7 +55,7 @@ internal class AndroidPlaybackOutput(
                         .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                         .build(),
                 )
-                .setBufferSizeInBytes(max(minimumBytes, TalkerJitterPipeline.MIX_TICK_SAMPLES * 2 * 4))
+                .setBufferSizeInBytes(bufferSizeBytes)
                 .setTransferMode(AudioTrack.MODE_STREAM)
                 .setPerformanceMode(performanceMode)
                 .build()
@@ -68,9 +73,19 @@ internal class AndroidPlaybackOutput(
                 onUnsafeRoute = { onUnsafeRoute(this) },
                 stats = stats,
                 onAllowedRouteObserved = { observePerformanceMode() },
+                requiresBluetoothUpgrade = { kind ->
+                    standardBluetoothExperiment && !useStandardBluetoothTrack && kind == AudioRouteKind.BLUETOOTH
+                },
+                onBluetoothUpgradeRequired = { onRoutingChanged(this) },
             )
         try {
             setPreferredDevice(preferredDevice)
+            if (useStandardBluetoothTrack && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val bufferFrames = track.bufferSizeInFrames
+                if (bufferFrames > 0) {
+                    track.setStartThresholdInFrames(minOf(bufferFrames, BLUETOOTH_START_THRESHOLD_FRAMES).coerceAtLeast(1))
+                }
+            }
             routeController.initializeVolume()
             routingListener =
                 AudioRouting.OnRoutingChangedListener { routing ->
@@ -181,8 +196,11 @@ internal class PlaybackRouteController(
     private val stats: ReceiveStats? = null,
     private val onAllowedRouteObserved: (AudioRouteKind) -> Unit = {},
     private val routeThrottle: PlaybackRouteCheckThrottle = PlaybackRouteCheckThrottle(),
+    private val requiresBluetoothUpgrade: (AudioRouteKind) -> Boolean = { false },
+    private val onBluetoothUpgradeRequired: () -> Unit = {},
 ) {
     private var silenced = false
+    private var bluetoothUpgradeRequested = false
 
     @Volatile
     var isClosed = false
@@ -221,9 +239,10 @@ internal class PlaybackRouteController(
 
     fun writeGuarded(writeSamples: () -> Int): Int {
         var unsafeRoute = false
+        var upgradeBluetooth = false
         val written =
             synchronized(lock) {
-                val decision = evaluateIfDueLocked(clockMs(), forceCheck = false)
+                val decision = evaluateIfDueLocked(clockMs(), forceCheck = false) { upgradeBluetooth = true }
                 if (decision == PlaybackRouteDecision.ALLOW) {
                     writeSamples()
                 } else {
@@ -232,6 +251,7 @@ internal class PlaybackRouteController(
                 }
             }
         if (unsafeRoute) onUnsafeRoute()
+        if (upgradeBluetooth) onBluetoothUpgradeRequired()
         return written
     }
 
@@ -268,17 +288,20 @@ internal class PlaybackRouteController(
     }
 
     private fun checkRoute(forceCheck: Boolean): Boolean {
+        var upgradeBluetooth = false
         val decision =
             synchronized(lock) {
-                evaluateIfDueLocked(clockMs(), forceCheck = forceCheck)
+                evaluateIfDueLocked(clockMs(), forceCheck = forceCheck) { upgradeBluetooth = true }
             }
         if (decision == PlaybackRouteDecision.MUTE) onUnsafeRoute()
+        if (upgradeBluetooth) onBluetoothUpgradeRequired()
         return decision == PlaybackRouteDecision.ALLOW
     }
 
     private fun evaluateIfDueLocked(
         nowMs: Long,
         forceCheck: Boolean,
+        onUpgradeTriggered: () -> Unit = {},
     ): PlaybackRouteDecision {
         if (isClosed || silenced) return PlaybackRouteDecision.WAIT_FOR_BLUETOOTH
         val requireLiveCheck = routeGuard.requiresLiveRouteCheck()
@@ -291,7 +314,19 @@ internal class PlaybackRouteController(
         stats?.observeRoute(kind)
         val waitStarted = bluetoothWaitStartedAt
         val timedOut = waitStarted != null && nowMs - waitStarted >= BLUETOOTH_ROUTE_TIMEOUT_MS
-        return routeGuard.evaluate(kind, routeRevision, timedOut, deviceType == AudioDeviceInfo.TYPE_BLUETOOTH_SCO).also { decision ->
+        val rawDecision = routeGuard.evaluate(kind, routeRevision, timedOut, deviceType == AudioDeviceInfo.TYPE_BLUETOOTH_SCO)
+        if (rawDecision == PlaybackRouteDecision.ALLOW && kind != null && requiresBluetoothUpgrade(kind)) {
+            routeThrottle.invalidate()
+            bluetoothWaitStartedAt = null
+            applyVolumeLocked(0f)
+            stats?.confirmOutputDevice(null)
+            if (!bluetoothUpgradeRequested) {
+                bluetoothUpgradeRequested = true
+                onUpgradeTriggered()
+            }
+            return PlaybackRouteDecision.WAIT_FOR_BLUETOOTH
+        }
+        return rawDecision.also { decision ->
             val allowed = decision == PlaybackRouteDecision.ALLOW
             if (decision == PlaybackRouteDecision.MUTE) silenced = true
             if (routeGuard.requiresLiveRouteCheck()) {
@@ -350,6 +385,15 @@ internal class PlaybackRouteCheckThrottle(
     }
 }
 
+private const val BYTES_PER_SAMPLE = 2
+internal const val DEFAULT_MIN_BUFFER_BYTES = TalkerJitterPipeline.MIX_TICK_SAMPLES * BYTES_PER_SAMPLE * 4
+internal const val BLUETOOTH_BUFFER_MULTIPLIER = 4
+internal const val BLUETOOTH_MIN_BUFFER_SAMPLES = 7_680
+internal const val BLUETOOTH_MAX_BUFFER_SAMPLES = 11_520
+internal const val BLUETOOTH_MIN_BUFFER_BYTES = BLUETOOTH_MIN_BUFFER_SAMPLES * BYTES_PER_SAMPLE
+internal const val BLUETOOTH_MAX_BUFFER_BYTES = BLUETOOTH_MAX_BUFFER_SAMPLES * BYTES_PER_SAMPLE
+internal const val BLUETOOTH_START_THRESHOLD_FRAMES = 2_400
+
 internal fun voicePlaybackAudioAttributes(bluetoothCall: Boolean = false): AudioAttributes =
     AudioAttributes.Builder()
         .setUsage(if (bluetoothCall) AudioAttributes.USAGE_VOICE_COMMUNICATION else AudioAttributes.USAGE_MEDIA)
@@ -361,5 +405,28 @@ internal fun voicePlaybackAudioAttributes(bluetoothCall: Boolean = false): Audio
 
 internal fun playbackPerformanceMode(
     bluetoothExpected: Boolean,
-    standardBluetoothExperiment: Boolean,
-): Int = if (bluetoothExpected && standardBluetoothExperiment) AudioTrack.PERFORMANCE_MODE_NONE else AudioTrack.PERFORMANCE_MODE_LOW_LATENCY
+    standardBluetoothExperiment: Boolean = true,
+): Int =
+    if (bluetoothExpected && standardBluetoothExperiment) {
+        AudioTrack.PERFORMANCE_MODE_NONE
+    } else {
+        AudioTrack.PERFORMANCE_MODE_LOW_LATENCY
+    }
+
+internal fun playbackBufferSizeBytes(
+    minimumBytes: Int,
+    bluetoothExpected: Boolean,
+): Int {
+    require(minimumBytes > 0) { "Invalid minimum audio buffer size: $minimumBytes" }
+    val raw =
+        if (bluetoothExpected) {
+            val scaled =
+                (minimumBytes.toLong() * BLUETOOTH_BUFFER_MULTIPLIER)
+                    .coerceIn(BLUETOOTH_MIN_BUFFER_BYTES.toLong(), BLUETOOTH_MAX_BUFFER_BYTES.toLong())
+                    .toInt()
+            max(minimumBytes, scaled)
+        } else {
+            max(minimumBytes, DEFAULT_MIN_BUFFER_BYTES)
+        }
+    return if (raw % BYTES_PER_SAMPLE != 0 && raw < Int.MAX_VALUE) raw + 1 else raw
+}

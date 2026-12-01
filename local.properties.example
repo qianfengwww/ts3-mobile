@@ -2,8 +2,11 @@
 # Do not commit local.properties; it may contain a private SDK installation path.
 sdk.dir=C:\\Android\\Sdk
 
-# Bluetooth playback A/B candidate (Gradle CLI only, omitted = false):
-# ./gradlew -PbluetoothStandardOutputExperiment=true :app:assembleRelease
+# Optional side-by-side Debug package suffix for coexistence with an installed release APK:
+# ./gradlew -PdebugApplicationIdSuffix=.debug :app:assembleDebug
+
+# Bluetooth playback A/B override (Gradle CLI only, omitted = true):
+# ./gradlew -PbluetoothStandardOutputExperiment=false :app:assembleRelease
 
 # Desktop identity QA probe in a minified build (Gradle CLI only, omitted = false):
 # ./gradlew -PdesktopIdentityImportExperiment=true :app:assembleRelease
