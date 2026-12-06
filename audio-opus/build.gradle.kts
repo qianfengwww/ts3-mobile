@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.library)
     alias(libs.plugins.kotlin.android)
@@ -8,12 +10,34 @@ val apmExperimentRoot = providers.gradleProperty("apmExperimentRoot").orNull
 val opusSourceArchive = providers.gradleProperty("opusSourceArchive").orNull
 val bluetoothStandardOutputExperiment = providers.gradleProperty("bluetoothStandardOutputExperiment").orNull?.toBooleanStrict() ?: false
 
-val sdkRoot = System.getenv("ANDROID_SDK_ROOT") ?: System.getenv("ANDROID_HOME").orEmpty()
-val hasCmake = sdkRoot.isNotEmpty() && file("$sdkRoot/cmake").isDirectory
+val localProperties =
+    Properties().apply {
+        val file = rootProject.file("local.properties")
+        if (file.isFile) {
+            file.inputStream().use(::load)
+        }
+    }
+val configuredSdkPath =
+    localProperties.getProperty("sdk.dir")
+        ?: System.getenv("ANDROID_SDK_ROOT")
+        ?: System.getenv("ANDROID_HOME")
+val resolvedSdkDir = configuredSdkPath?.takeIf { it.isNotBlank() }?.let(::file)
+val hasCmake =
+    resolvedSdkDir == null ||
+        (
+            resolvedSdkDir.resolve("cmake/3.22.1").isDirectory &&
+                resolvedSdkDir.resolve("ndk/27.0.12077973").isDirectory
+        )
 
 android {
     namespace = "io.github.ts3mobile.audio.opus"
-    compileSdk = 36
+    compileSdk = 35
+    if (resolvedSdkDir != null &&
+        !resolvedSdkDir.resolve("platforms/android-35").isDirectory &&
+        resolvedSdkDir.resolve("platforms/android-36").isDirectory
+    ) {
+        compileSdkVersion(36)
+    }
     if (hasCmake) {
         ndkVersion = "27.0.12077973"
     }

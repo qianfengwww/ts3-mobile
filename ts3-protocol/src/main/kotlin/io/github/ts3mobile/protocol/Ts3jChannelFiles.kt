@@ -7,7 +7,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.io.InputStream
-import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.SocketTimeoutException
@@ -250,9 +249,7 @@ internal class Ts3jChannelFiles(
         val ftKey = first["ftkey"]?.takeIf { it.isNotEmpty() } ?: return null
         val port = first["port"]?.toIntOrNull()?.takeIf { it in 1..65535 } ?: return null
         val size = first["size"]?.toLongOrNull() ?: return null
-        val ipField = first["ip"]?.split(',')?.firstOrNull { it.isNotBlank() }?.trim()
-        val resolvedHost = resolveTransferHost(ipField, sessionHost)
-        return DownloadTicket(host = resolvedHost, port = port, ftKey = ftKey, size = size, status = 0)
+        return DownloadTicket(host = sessionHost, port = port, ftKey = ftKey, size = size, status = 0)
     }
 
     private fun streamTcpTransfer(
@@ -291,18 +288,6 @@ internal class Ts3jChannelFiles(
         }
     }
 
-    internal fun resolveTransferHost(
-        reportedIp: String?,
-        fallbackHost: String,
-    ): String {
-        if (reportedIp.isNullOrBlank()) return fallbackHost
-        if (reportedIp == "0.0.0.0" || reportedIp == "::" || reportedIp == "[::]") return fallbackHost
-        return runCatching {
-            val addr = InetAddress.getByName(reportedIp)
-            if (addr.isAnyLocalAddress) fallbackHost else reportedIp
-        }.getOrDefault(fallbackHost)
-    }
-
     private fun mapCommandFailure(errorId: Int?): ChannelFileFailure =
         when (errorId) {
             2568, 2050, 2051, 2052, 781 -> ChannelFileFailure.REJECTED
@@ -330,7 +315,7 @@ internal class Ts3jChannelFiles(
         const val COMMAND_TIMEOUT_MS = 6_000L
         const val TCP_CONNECT_TIMEOUT_MS = 5_000
         const val TCP_SO_TIMEOUT_MS = 8_000
-        const val MAX_FILE_DOWNLOAD_BYTES = 50L * 1024L * 1024L
+        const val MAX_FILE_DOWNLOAD_BYTES = 20L * 1024L * 1024L
         const val MAX_IMAGE_DOWNLOAD_BYTES = 2 * 1024 * 1024
         const val TS3_ERROR_DATABASE_EMPTY_RESULT = 1281
     }

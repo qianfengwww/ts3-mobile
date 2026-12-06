@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -5,14 +7,34 @@ plugins {
     alias(libs.plugins.ktlint)
 }
 
+val localProperties =
+    Properties().apply {
+        val file = rootProject.file("local.properties")
+        if (file.isFile) {
+            file.inputStream().use(::load)
+        }
+    }
+val configuredSdkPath =
+    localProperties.getProperty("sdk.dir")
+        ?: System.getenv("ANDROID_SDK_ROOT")
+        ?: System.getenv("ANDROID_HOME")
+val resolvedSdkDir = configuredSdkPath?.takeIf { it.isNotBlank() }?.let(::file)
+val containerDebugKeystore = rootProject.file("debug.keystore")
+
 android {
     namespace = "io.github.ts3mobile.app"
-    compileSdk = 36
+    compileSdk = 35
+    if (resolvedSdkDir != null &&
+        !resolvedSdkDir.resolve("platforms/android-35").isDirectory &&
+        resolvedSdkDir.resolve("platforms/android-36").isDirectory
+    ) {
+        compileSdkVersion(36)
+    }
 
     defaultConfig {
         applicationId = "io.github.ts3mobile.app"
         minSdk = 26
-        targetSdk = 36
+        targetSdk = 35
         versionCode = 17
         versionName = "1.3.0"
 
@@ -22,17 +44,21 @@ android {
     }
 
     signingConfigs {
-        create("debugConfig") {
-            storeFile = file("$rootDir/debug.keystore")
-            storePassword = "android"
-            keyAlias = "androiddebugkey"
-            keyPassword = "android"
+        if (containerDebugKeystore.isFile) {
+            create("debugConfig") {
+                storeFile = containerDebugKeystore
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+            }
         }
     }
 
     buildTypes {
         debug {
-            signingConfig = signingConfigs.getByName("debugConfig")
+            if (containerDebugKeystore.isFile) {
+                signingConfig = signingConfigs.getByName("debugConfig")
+            }
             resValue("bool", "desktop_identity_import_enabled", "true")
         }
         release {

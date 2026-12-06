@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.22.1)
 project(ts3opus_jni LANGUAGES C CXX)
+set(CMAKE_OBJECT_PATH_MAX 250)
 
 include(opus-source.cmake)
 
