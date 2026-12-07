@@ -54,6 +54,17 @@ class ColorsTest {
         }
     }
 
+    @Test fun darkPaletteUsesSoftLowGlareGrayTypography() {
+        val dark = tailSyncColors(dark = true)
+        listOf(dark.onBackground, dark.onSurface, dark.onSurfaceVariant, dark.onSecondaryContainer).forEach { text ->
+            val maxChannel = maxOf(text.red, text.green, text.blue)
+            val minChannel = minOf(text.red, text.green, text.blue)
+            assertTrue("Expected neutral gray dark-mode text, got $text", maxChannel - minChannel < 0.04f)
+            assertTrue("Expected low-glare gray luminance (< 0.55), got ${text.luminance()}", text.luminance() < 0.55f)
+        }
+        assertTrue(dark.onSurface.luminance() > dark.onSurfaceVariant.luminance())
+    }
+
     private fun contrast(
         first: Color,
         second: Color,

@@ -7,19 +7,21 @@ import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /**
- * Software acoustic echo canceller and nonlinear residual echo suppressor for phone loudspeaker playback.
+ * Frequency-domain acoustic echo canceller and per-bin nonlinear residual echo suppressor for
+ * phone loudspeaker playback (`USAGE_MEDIA`).
  *
- * Under ADR-0039, playback uses `USAGE_MEDIA` so external media and Bluetooth A2DP are not disrupted.
- * On many Android devices, platform `AcousticEchoCanceler` either reports unavailable or fails to cancel
- * `USAGE_MEDIA` speaker output, and phone SmartPA amplifiers introduce strong nonlinear harmonics and
- * room reverberation. This processor runs on 10 ms (480-sample @ 48 kHz) capture frames prior to RNNoise,
- * manual gain, and [VolumeGate], combining:
- * 1. Coarse delay estimation across 0..400 ms (4 kHz pre-emphasized waveform cross-correlation).
- * 2. 16 kHz Normalized LMS (NLMS) linear adaptive echo cancellation (40 ms window = 640 taps) with
- *    Geigel + residual-ratio Double-Talk Detection (DTD) and divergence protection, subtracted from
- *    full-band 48 kHz capture so near-end speech keeps full bandwidth.
- * 3. Two-band complementary Nonlinear Residual Echo Suppressor (RES) + SmartPA harmonic and room
- *    reverberation tail suppression, preserving near-end speech during double-talk.
+ * Architecture:
+ * 1. Exact algebraic band split of 48 kHz capture into 16 kHz anti-aliased core (`0..7.5 kHz`) and
+ *    complementary upper band (`7.5..24 kHz`), guaranteeing transparent full-band reconstruction.
+ * 2. Dual-metric 0..400 ms coarse delay tracker combining 4 kHz pre-emphasized waveform correlation
+ *    and 5 ms amplitude-envelope correlation so clipped SmartPA speaker output still locks reliably.
+ * 3. Dual Foreground/Shadow 8-partition (1,280-tap = 80 ms @ 16 kHz) Partitioned Block Frequency-Domain
+ *    Adaptive Filter (PBFDAF) with error-normalized per-bin step sizes, providing fast convergence at
+ *    any hardware media volume while preventing double-talk filter divergence.
+ * 4. 20 ms sqrt-Hann 50%-overlap STFT per-bin residual echo suppressor modeling linear ERLE, SmartPA
+ *    harmonics and intermodulation distortion, and per-bin room reverberation, paired with a multi-bin
+ *    uncorrelated speech detector and 220 ms smooth speech-presence hold so loudspeaker echo is
+ *    silenced without choppy gating or cutting out the speakerphone user's own voice.
  */
 internal class SpeakerEchoCanceller(
     private val reference: SpeakerEchoReference,
@@ -27,36 +29,93 @@ internal class SpeakerEchoCanceller(
     private val farFrame16k = FloatArray(FRAME_16K)
     private val mic48k = FloatArray(FRAME_48K)
     private val mic16k = FloatArray(FRAME_16K)
-    private val echoEst16k = FloatArray(FRAME_16K)
-    private val residual48k = FloatArray(FRAME_48K)
     private val mic4k = FloatArray(FRAME_4K)
 
-    // Continuous 16 kHz far-end delay line: oldest -> newest, shifted by 160 samples per 10 ms tick.
-    private val farHistory16k = FloatArray(HISTORY_16K_LEN)
+    private val micDecimState12 = FloatArray(12)
+    private val micDecimWork492 = FloatArray(FRAME_48K + 12)
+    private val micLowInterpState4 = FloatArray(4)
+    private val micLowInterpWork164 = FloatArray(FRAME_16K + 4)
+    private val outLowInterpState4 = FloatArray(4)
+    private val outLowInterpWork164 = FloatArray(FRAME_16K + 4)
+    private val micDelay12State = FloatArray(12)
+    private val lowMic48k = FloatArray(FRAME_48K)
+    private val currHighMic48k = FloatArray(FRAME_48K)
+    private val prevHighMic48k = FloatArray(FRAME_48K)
+    private val cleanLow48k = FloatArray(FRAME_48K)
 
-    // Continuous 4 kHz pre-emphasized far-end delay line for fast 0..400 ms coarse lag correlation.
+    private val farHistory16k = FloatArray(HISTORY_16K_LEN)
     private val farHistory4k = FloatArray(HISTORY_4K_LEN)
-    private val farHighBandHistory = FloatArray(MAX_LAG_BINS + 8)
+    private val farEnvHistory = FloatArray(ENV_HISTORY_LEN)
+    private val micEnvHistory = FloatArray(ENV_WINDOW_BINS)
+    private val farHighBandHistory = FloatArray(NUM_LAG_BINS + 8)
 
     private val corrMicFar = FloatArray(NUM_LAG_BINS)
     private val corrFarEnergy = FloatArray(NUM_LAG_BINS)
     private var corrMicEnergy = 1e-6f
 
-    private val weights = FloatArray(FILTER_TAPS_16K)
+    private val xSpecRe = Array(NUM_PARTITIONS) { FloatArray(NUM_BINS) }
+    private val xSpecIm = Array(NUM_PARTITIONS) { FloatArray(NUM_BINS) }
+    private val fgWRe = Array(NUM_PARTITIONS) { FloatArray(NUM_BINS) }
+    private val fgWIm = Array(NUM_PARTITIONS) { FloatArray(NUM_BINS) }
+    private val shWRe = Array(NUM_PARTITIONS) { FloatArray(NUM_BINS) }
+    private val shWIm = Array(NUM_PARTITIONS) { FloatArray(NUM_BINS) }
+    private val smoothFarBinPower = FloatArray(NUM_BINS)
+    private var partHead = 0
+    private var constrainCursor = 1
+
+    private val fftRe = FloatArray(FFT_SIZE)
+    private val fftIm = FloatArray(FFT_SIZE)
+    private val fgSumRe = FloatArray(FFT_SIZE)
+    private val fgSumIm = FloatArray(FFT_SIZE)
+    private val shSumRe = FloatArray(FFT_SIZE)
+    private val shSumIm = FloatArray(FFT_SIZE)
+
+    private val fgEcho16k = FloatArray(FRAME_16K)
+    private val shEcho16k = FloatArray(FRAME_16K)
+    private val linearEcho16k = FloatArray(FRAME_16K)
+    private val err16k = FloatArray(FRAME_16K)
+    private val shErr16k = FloatArray(FRAME_16K)
+
+    private val stftErrBuf = FloatArray(STFT_WIN)
+    private val stftFarBuf = FloatArray(STFT_WIN)
+    private val stftEchoBuf = FloatArray(STFT_WIN)
+    private val stftMicBuf = FloatArray(STFT_WIN)
+    private val stftOlaBuf = FloatArray(FRAME_16K)
+    private val clean16k = FloatArray(FRAME_16K)
+
+    private val errSpecRe = FloatArray(NUM_BINS)
+    private val errSpecIm = FloatArray(NUM_BINS)
+    private val farSpecRe = FloatArray(NUM_BINS)
+    private val farSpecIm = FloatArray(NUM_BINS)
+    private val echoSpecRe = FloatArray(NUM_BINS)
+    private val echoSpecIm = FloatArray(NUM_BINS)
+    private val micSpecRe = FloatArray(NUM_BINS)
+    private val micSpecIm = FloatArray(NUM_BINS)
+
+    private val errBinPower = FloatArray(NUM_BINS)
+    private val farBinPower = FloatArray(NUM_BINS)
+    private val echoBinPower = FloatArray(NUM_BINS)
+    private val micBinPower = FloatArray(NUM_BINS)
+    private val reverbBinPower = FloatArray(NUM_BINS)
+    private val rawEchoBin = FloatArray(NUM_BINS)
+    private val targetBinGain = FloatArray(NUM_BINS)
+    private val freqSmoothedGain = FloatArray(NUM_BINS)
+    private val smoothBinGain = FloatArray(NUM_BINS) { 1f }
+    private val shiftTapsScratch = FloatArray(TOTAL_FILTER_TAPS_16K)
+    private val shiftedTapsScratch = FloatArray(TOTAL_FILTER_TAPS_16K)
 
     private var lockedLagBin = DEFAULT_LAG_BIN
     private var delayLocked = false
-    private var prevEchoEst16kLast = 0f
+    private var framesSinceLagLock = 0
     private var farPreEmphPrev = 0f
     private var micPreEmphPrev = 0f
-    private var lowSplitState = 0f
 
     private var couplingRatio = INITIAL_COUPLING_RATIO
-    private var reverbEchoPower = 0f
+    private var initialLockSettledFrames = 0
     private var reverbHighPower = 0f
     private var recentFarPeakPower = 0f
     private var activeHangoverFrames = 0
-    private var currentGainLow = 1f
+    private var nearSpeechHold = 0f
     private var currentGainHigh = 1f
     private var lastRouteEpoch = -1L
     private var wasActive = false
@@ -87,7 +146,6 @@ internal class SpeakerEchoCanceller(
             lastRouteEpoch = epoch
         }
 
-        // 1. Advance continuous far-end delay lines by 10 ms (pulling from playback reference).
         val poll =
             reference.pollForCapture(nowNanos, farFrame16k) { skipped16k, skippedHigh ->
                 pushFarFrame(skipped16k, skippedHigh)
@@ -96,7 +154,11 @@ internal class SpeakerEchoCanceller(
             is SpeakerEchoReference.PollResult.Available -> {
                 pushFarFrame(farFrame16k, poll.highBandPower)
                 if (!delayLocked && poll.delayHintMs != null) {
-                    lockedLagBin = (poll.delayHintMs / LAG_STEP_MS).coerceIn(0, NUM_LAG_BINS - 1)
+                    val hintedBin = (poll.delayHintMs / LAG_STEP_MS).coerceIn(0, MAX_LAG_BINS)
+                    if (hintedBin != lockedLagBin) {
+                        lockedLagBin = hintedBin
+                        rebuildFarPartitionSpectra()
+                    }
                 }
             }
             SpeakerEchoReference.PollResult.Empty -> {
@@ -105,277 +167,628 @@ internal class SpeakerEchoCanceller(
             }
         }
 
-        // 2. Convert 48 kHz PCM16 capture frame to float and decimate to 16 kHz & 4 kHz.
-        var micPower48k = 0f
         for (i in 0 until FRAME_48K) {
-            val s = pcm[i] * PCM16_TO_FLOAT
-            mic48k[i] = s
-            micPower48k += s * s
+            mic48k[i] = pcm[i] * PCM16_TO_FLOAT
         }
-        micPower48k /= FRAME_48K
+
+        EchoDspFft.decimate48kTo16k(mic48k, micDecimState12, micDecimWork492, mic16k)
+        EchoDspFft.interpolate16kTo48k(mic16k, micLowInterpState4, micLowInterpWork164, lowMic48k)
+        var highMicPower = 0f
+        for (i in 0 until 12) {
+            val h = micDelay12State[i] - lowMic48k[i]
+            currHighMic48k[i] = h
+            highMicPower += h * h
+        }
+        for (i in 12 until FRAME_48K) {
+            val h = mic48k[i - 12] - lowMic48k[i]
+            currHighMic48k[i] = h
+            highMicPower += h * h
+        }
+        highMicPower /= FRAME_48K
+        System.arraycopy(mic48k, FRAME_48K - 12, micDelay12State, 0, 12)
 
         var micPower16k = 0f
-        var micPeak16k = 0f
         for (m in 0 until FRAME_16K) {
-            val idx = m * 3
-            val s = 0.25f * mic48k[idx] + 0.5f * mic48k[idx + 1] + 0.25f * mic48k[idx + 2]
-            mic16k[m] = s
+            val s = mic16k[m]
             micPower16k += s * s
-            val a = abs(s)
-            if (a > micPeak16k) micPeak16k = a
         }
         micPower16k /= FRAME_16K
 
-        var mic4kFrameEnergy = 0f
+        var mic4kEnergy = 0f
+        var env0 = 0f
+        var env1 = 0f
         for (k in 0 until FRAME_4K) {
-            val base = k * 4
-            val avg = 0.25f * (mic16k[base] + mic16k[base + 1] + mic16k[base + 2] + mic16k[base + 3])
+            val b = k * 4
+            val avg = 0.25f * (mic16k[b] + mic16k[b + 1] + mic16k[b + 2] + mic16k[b + 3])
+            val sq = avg * avg
+            if (k < HALF_FRAME_4K) env0 += sq else env1 += sq
             val pre = avg - PRE_EMPHASIS * micPreEmphPrev
             micPreEmphPrev = avg
             mic4k[k] = pre
-            mic4kFrameEnergy += pre * pre
+            mic4kEnergy += pre * pre
+        }
+        System.arraycopy(micEnvHistory, 2, micEnvHistory, 0, ENV_WINDOW_BINS - 2)
+        micEnvHistory[ENV_WINDOW_BINS - 2] = sqrt(env0 / HALF_FRAME_4K)
+        micEnvHistory[ENV_WINDOW_BINS - 1] = sqrt(env1 / HALF_FRAME_4K)
+
+        val previousLagBin = lockedLagBin
+        if (nearSpeechHold < 0.25f) {
+            updateDelayEstimate(mic4kEnergy)
+        }
+        if (lockedLagBin != previousLagBin) {
+            rebuildFarPartitionSpectra()
+        } else {
+            pushAlignedFarPartitionSpectrum()
+        }
+        if (delayLocked) {
+            framesSinceLagLock++
+            if (initialLockSettledFrames < INITIAL_LOCK_SETTLE_FRAMES) {
+                initialLockSettledFrames++
+            }
         }
 
-        // 3. Update coarse delay estimator across 0..400 ms (5 ms bins at 4 kHz).
-        updateDelayEstimate(mic4kFrameEnergy)
-
-        // 4. Compute far-end energy in the aligned filter window and across active speaker tail.
-        val lagSamples16k = (lockedLagBin * LAG_STEP_SAMPLES_16K - FILTER_LEAD_SAMPLES_16K).coerceIn(0, MAX_OFFSET_16K)
-        val latestStart16k = HISTORY_16K_LEN - FRAME_16K
-        val alignedBase16k = latestStart16k - lagSamples16k
-
+        val alignedEnd16k = alignedHistoryEnd16k()
         var alignedFarPower = 0f
-        var farWindowPeak = 0f
-        val windowStart = alignedBase16k - FILTER_TAPS_16K + 1
-        for (i in windowStart until alignedBase16k + FRAME_16K) {
+        val activeWindowStart = alignedEnd16k - ACTIVE_WINDOW_16K
+        for (i in activeWindowStart until alignedEnd16k) {
             val x = farHistory16k[i]
             alignedFarPower += x * x
-            val ax = abs(x)
-            if (ax > farWindowPeak) farWindowPeak = ax
         }
-        alignedFarPower /= (FILTER_TAPS_16K + FRAME_16K)
+        alignedFarPower /= ACTIVE_WINDOW_16K
 
         var maxPlausibleFarPower = alignedFarPower
-        for (bin in 0 until NUM_LAG_BINS step 2) {
-            val binPower = corrFarEnergy[bin] / (FRAME_4K + 1e-9f)
-            if (binPower > maxPlausibleFarPower) maxPlausibleFarPower = binPower
+        for (bin in 2..64 step 2) {
+            val envIdx = ENV_HISTORY_LEN - ENV_WINDOW_BINS - bin
+            if (envIdx >= 0) {
+                val eA = farEnvHistory[envIdx + ENV_WINDOW_BINS - 1]
+                val eB = farEnvHistory[envIdx + ENV_WINDOW_BINS - 2]
+                val p = 0.5f * (eA * eA + eB * eB)
+                if (p > maxPlausibleFarPower) maxPlausibleFarPower = p
+            }
         }
-        val incomingPower = framePower(farHistory16k, latestStart16k, FRAME_16K)
+        val incomingPower = framePower(farHistory16k, HISTORY_16K_LEN - FRAME_16K, FRAME_16K)
         recentFarPeakPower = max(incomingPower, recentFarPeakPower * 0.88f)
-        if (incomingPower > ACTIVE_FAR_THRESHOLD || alignedFarPower > ACTIVE_FAR_THRESHOLD) {
+        val farSignalPresent =
+            if (delayLocked) {
+                incomingPower > ACTIVE_FAR_THRESHOLD || alignedFarPower > ACTIVE_FAR_THRESHOLD
+            } else {
+                incomingPower > ACTIVE_FAR_THRESHOLD ||
+                    alignedFarPower > ACTIVE_FAR_THRESHOLD ||
+                    maxPlausibleFarPower > ACTIVE_FAR_THRESHOLD
+            }
+        if (farSignalPresent) {
             activeHangoverFrames = HANGOVER_FRAMES
         } else if (activeHangoverFrames > 0) {
             activeHangoverFrames--
         }
 
-        // Fast bypass when speaker has been completely silent past reverberation tail.
-        if (activeHangoverFrames == 0 && reverbEchoPower < 1e-9f && alignedFarPower < 1e-9f) {
-            currentGainLow = min(1f, currentGainLow + 0.25f)
-            currentGainHigh = min(1f, currentGainHigh + 0.25f)
-            prevEchoEst16kLast = 0f
-            return
-        }
-
-        // 5. Run 16 kHz NLMS linear echo canceller with Geigel + energy Double-Talk Detection.
+        val farActive =
+            activeHangoverFrames > 0 ||
+                alignedFarPower > 1e-9f ||
+                (!delayLocked && maxPlausibleFarPower > 1e-9f)
+        var linearImproved = false
+        var errPower16k = micPower16k
         var estEchoPower16k = 0f
-        var errPower16k = 0f
-        var micErrCross = 0f
-        var micEstCross = 0f
+        var linearCoherence = 0f
 
-        val geigelThreshold = (sqrt(couplingRatio) * 1.65f).coerceIn(0.45f, 2.6f)
-        val suspectedDoubleTalk =
-            farWindowPeak < 1e-4f ||
-                (
-                    delayLocked &&
-                        micPeak16k > geigelThreshold * farWindowPeak &&
-                        micPower16k > 2.4f * couplingRatio * alignedFarPower + 1e-6f
-                )
-
-        for (m in 0 until FRAME_16K) {
-            val tapNewest = alignedBase16k + m
-            var yHat = 0f
-            var xNorm = NLMS_REGULARIZATION
-            for (t in 0 until FILTER_TAPS_16K) {
-                val x = farHistory16k[tapNewest - t]
-                yHat += weights[t] * x
-                xNorm += x * x
-            }
-            echoEst16k[m] = yHat
-            val err = mic16k[m] - yHat
-            estEchoPower16k += yHat * yHat
-            errPower16k += err * err
-            micErrCross += mic16k[m] * err
-            micEstCross += mic16k[m] * yHat
-
-            if (!suspectedDoubleTalk && xNorm > MIN_ADAPT_NORM) {
-                val step = (NLMS_MU * err) / xNorm
-                var weightNormSq = 0f
-                for (t in 0 until FILTER_TAPS_16K) {
-                    val updated = weights[t] * WEIGHT_LEAKAGE + step * farHistory16k[tapNewest - t]
-                    weights[t] = updated
-                    weightNormSq += updated * updated
-                }
-                if (weightNormSq > MAX_WEIGHT_NORM_SQ) {
-                    val scale = sqrt(MAX_WEIGHT_NORM_SQ / weightNormSq)
-                    for (t in 0 until FILTER_TAPS_16K) {
-                        weights[t] *= scale
-                    }
-                }
-            }
-        }
-        estEchoPower16k /= FRAME_16K
-        errPower16k /= FRAME_16K
-
-        // 6. Divergence guard + 3x linear interpolation of echo estimate onto 48 kHz capture signal.
-        val linearImproved = errPower16k < micPower16k * 0.98f && micEstCross > 0f
-        if (!suspectedDoubleTalk && errPower16k > micPower16k * 1.8f && estEchoPower16k > micPower16k) {
-            for (t in 0 until FILTER_TAPS_16K) weights[t] *= 0.5f
-        }
-
-        if (linearImproved) {
-            // Group delay of 3-tap decimator [0.25, 0.5, 0.25] is exact sample index 3*m + 1.
-            residual48k[0] = mic48k[0] - (ONE_THIRD * prevEchoEst16kLast + TWO_THIRDS * echoEst16k[0])
-            for (m in 0 until FRAME_16K - 1) {
-                val idx = m * 3
-                val e0 = echoEst16k[m]
-                val e1 = echoEst16k[m + 1]
-                residual48k[idx + 1] = mic48k[idx + 1] - e0
-                residual48k[idx + 2] = mic48k[idx + 2] - (TWO_THIRDS * e0 + ONE_THIRD * e1)
-                residual48k[idx + 3] = mic48k[idx + 3] - (ONE_THIRD * e0 + TWO_THIRDS * e1)
-            }
-            val lastIdx = (FRAME_16K - 1) * 3
-            val eLast = echoEst16k[FRAME_16K - 1]
-            residual48k[lastIdx + 1] = mic48k[lastIdx + 1] - eLast
-            residual48k[lastIdx + 2] = mic48k[lastIdx + 2] - eLast
-            prevEchoEst16kLast = eLast
+        if (farActive) {
+            val result = runDualPbfdaf(micPower16k)
+            linearImproved = result.improved
+            errPower16k = result.errPower
+            estEchoPower16k = result.echoPower
+            linearCoherence = result.coherence
         } else {
-            mic48k.copyInto(residual48k)
-            prevEchoEst16kLast = 0f
+            linearEcho16k.fill(0f)
+            mic16k.copyInto(err16k)
         }
 
-        // Update learned speaker-to-microphone coupling ratio during confirmed echo frames.
-        if (alignedFarPower > 1e-5f && !suspectedDoubleTalk && linearImproved) {
-            val observedRatio = (micPower16k / (alignedFarPower + 1e-8f)).coerceIn(MIN_COUPLING_RATIO, MAX_COUPLING_RATIO)
-            couplingRatio = 0.94f * couplingRatio + 0.06f * observedRatio
-        }
+        val trueLagSamples16k = (lockedLagBin * LAG_STEP_SAMPLES_16K).coerceIn(0, MAX_OFFSET_16K)
+        val stftAlignedFarStart = HISTORY_16K_LEN - trueLagSamples16k - FRAME_16K
+        val targetGainHigh =
+            runSpectralSuppressor(
+                alignedFarStart = stftAlignedFarStart,
+                farActive = farActive,
+                linearImproved = linearImproved,
+                micPower16k = micPower16k,
+                errPower16k = errPower16k,
+                estEchoPower16k = estEchoPower16k,
+                linearCoherence = linearCoherence,
+                alignedFarPower = alignedFarPower,
+                maxPlausibleFarPower = maxPlausibleFarPower,
+                highMicPower = highMicPower,
+            )
 
-        // 7. Two-band complementary Nonlinear Residual Echo Suppressor (RES) + reverb tail model.
-        var resLowPower = 0f
-        var resHighPower = 0f
-        var low = lowSplitState
+        EchoDspFft.interpolate16kTo48k(clean16k, outLowInterpState4, outLowInterpWork164, cleanLow48k)
+        val startGainHigh = currentGainHigh
+        val deltaGainHigh = (targetGainHigh - startGainHigh) / FRAME_48K
+        var gHigh = startGainHigh
         for (i in 0 until FRAME_48K) {
-            val r = residual48k[i]
-            low += BAND_SPLIT_ALPHA * (r - low)
-            val high = r - low
-            resLowPower += low * low
-            resHighPower += high * high
+            gHigh += deltaGainHigh
+            val outSample = cleanLow48k[i] + gHigh * prevHighMic48k[i]
+            val pcmVal = (outSample * FLOAT_TO_PCM16).roundToInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+            pcm[i] = pcmVal.toShort()
         }
-        resLowPower /= FRAME_48K
-        resHighPower /= FRAME_48K
-        val resTotalPower = resLowPower + resHighPower
-
-        val effectiveFarPower =
-            if (delayLocked) {
-                max(alignedFarPower, 0.25f * recentFarPeakPower)
-            } else {
-                max(alignedFarPower, 0.85f * max(maxPlausibleFarPower, recentFarPeakPower))
-            }
-        val rawExpectedEcho = couplingRatio * effectiveFarPower
-        val alignedHighFar = farHighBandHistory[lockedLagBin.coerceIn(0, farHighBandHistory.lastIndex)]
-
-        reverbEchoPower = REVERB_DECAY * reverbEchoPower + (1f - REVERB_DECAY) * max(estEchoPower16k, rawExpectedEcho)
-        val highDrive = couplingRatio * (alignedHighFar + 0.18f * effectiveFarPower)
-        reverbHighPower = REVERB_DECAY * reverbHighPower + (1f - REVERB_DECAY) * highDrive
-
-        val erleRatio = if (linearImproved) (errPower16k / (micPower16k + 1e-9f)).coerceIn(0.03f, 1f) else 1f
-        val expectedResLow =
-            max(erleRatio * rawExpectedEcho, NONLINEAR_THD_POWER_RATIO * rawExpectedEcho) +
-                0.35f * reverbEchoPower
-        // Phone SmartPA speakers generate disproportionate upper-band harmonics (3rd/5th order).
-        val expectedResHigh =
-            NONLINEAR_HIGH_HARMONIC_RATIO * rawExpectedEcho +
-                couplingRatio * alignedHighFar +
-                0.45f * reverbHighPower
-        val expectedResTotal = expectedResLow + expectedResHigh
-
-        val linearCoherence =
-            if (micPower16k > 1e-8f && estEchoPower16k > 1e-8f) {
-                val c = micEstCross / (FRAME_16K * sqrt(micPower16k * estEchoPower16k) + 1e-9f)
-                (c * c).coerceIn(0f, 1f)
-            } else {
-                0f
-            }
-
-        val nearEndDominant =
-            resTotalPower > DOUBLE_TALK_RESIDUAL_RATIO * (expectedResTotal + NEAR_SPEECH_ABS_FLOOR) &&
-                micPower48k > DOUBLE_TALK_MIC_RATIO * (rawExpectedEcho + NEAR_SPEECH_ABS_FLOOR) &&
-                linearCoherence < 0.78f
-
-        val targetGainLow: Float
-        val targetGainHigh: Float
-        if (nearEndDominant) {
-            val postSnrLow = max(0f, resLowPower / (expectedResLow + 1e-9f) - 1f)
-            val postSnrHigh = max(0f, resHighPower / (expectedResHigh + 1e-9f) - 1f)
-            targetGainLow = (postSnrLow / (1f + postSnrLow)).coerceIn(MIN_GAIN_DOUBLE_TALK, 1f)
-            targetGainHigh = (postSnrHigh / (1.25f + postSnrHigh)).coerceIn(MIN_GAIN_DOUBLE_TALK * 0.75f, 1f)
-        } else if (expectedResTotal > 1e-8f || activeHangoverFrames > 0) {
-            val suppression =
-                if (resTotalPower <= OVER_SUBTRACTION * expectedResTotal + ECHO_GATE_FLOOR) {
-                    MIN_GAIN_SINGLE_TALK
-                } else {
-                    val excess = max(0f, resTotalPower / (OVER_SUBTRACTION * expectedResTotal + 1e-9f) - 1f)
-                    (excess / (2f + excess)).coerceIn(MIN_GAIN_SINGLE_TALK, 0.35f)
-                }
-            targetGainLow = suppression
-            targetGainHigh = min(suppression, MIN_GAIN_SINGLE_TALK)
-        } else {
-            targetGainLow = 1f
-            targetGainHigh = 1f
-        }
-
-        // Smooth per-sample gain application over complementary low/high bands (exact identity when gains == 1).
-        var gLow = currentGainLow
-        var gHigh = currentGainHigh
-        val stepLow = if (targetGainLow > gLow) GAIN_ATTACK_STEP else GAIN_RELEASE_STEP
-        val stepHigh = if (targetGainHigh > gHigh) GAIN_ATTACK_STEP else GAIN_RELEASE_STEP
-
-        low = lowSplitState
-        for (i in 0 until FRAME_48K) {
-            gLow += stepLow * (targetGainLow - gLow)
-            gHigh += stepHigh * (targetGainHigh - gHigh)
-            val r = residual48k[i]
-            low += BAND_SPLIT_ALPHA * (r - low)
-            val high = r - low
-            val cleaned = gLow * low + gHigh * high
-            val scaled = (cleaned * FLOAT_TO_PCM16).roundToInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
-            pcm[i] = scaled.toShort()
-        }
-        lowSplitState = low
-        currentGainLow = gLow
-        currentGainHigh = gHigh
+        currHighMic48k.copyInto(prevHighMic48k)
+        currentGainHigh = targetGainHigh
     }
 
     fun reset() {
+        micDecimState12.fill(0f)
+        micLowInterpState4.fill(0f)
+        outLowInterpState4.fill(0f)
+        micDelay12State.fill(0f)
+        prevHighMic48k.fill(0f)
         farHistory16k.fill(0f)
         farHistory4k.fill(0f)
+        farEnvHistory.fill(0f)
+        micEnvHistory.fill(0f)
         farHighBandHistory.fill(0f)
         corrMicFar.fill(0f)
         corrFarEnergy.fill(0f)
         corrMicEnergy = 1e-6f
-        weights.fill(0f)
+        for (p in 0 until NUM_PARTITIONS) {
+            xSpecRe[p].fill(0f)
+            xSpecIm[p].fill(0f)
+            fgWRe[p].fill(0f)
+            fgWIm[p].fill(0f)
+            shWRe[p].fill(0f)
+            shWIm[p].fill(0f)
+        }
+        smoothFarBinPower.fill(0f)
+        partHead = 0
+        constrainCursor = 1
+        stftErrBuf.fill(0f)
+        stftFarBuf.fill(0f)
+        stftEchoBuf.fill(0f)
+        stftMicBuf.fill(0f)
+        stftOlaBuf.fill(0f)
+        reverbBinPower.fill(0f)
+        smoothBinGain.fill(1f)
         lockedLagBin = DEFAULT_LAG_BIN
         delayLocked = false
-        prevEchoEst16kLast = 0f
+        framesSinceLagLock = 0
         farPreEmphPrev = 0f
         micPreEmphPrev = 0f
-        lowSplitState = 0f
         couplingRatio = INITIAL_COUPLING_RATIO
-        reverbEchoPower = 0f
+        initialLockSettledFrames = 0
         reverbHighPower = 0f
         recentFarPeakPower = 0f
         activeHangoverFrames = 0
-        currentGainLow = 1f
+        nearSpeechHold = 0f
         currentGainHigh = 1f
+    }
+
+    private data class LinearResult(
+        val improved: Boolean,
+        val errPower: Float,
+        val echoPower: Float,
+        val coherence: Float,
+    )
+
+    private fun runDualPbfdaf(micPower16k: Float): LinearResult {
+        fgSumRe.fill(0f)
+        fgSumIm.fill(0f)
+        shSumRe.fill(0f)
+        shSumIm.fill(0f)
+
+        for (p in 0 until NUM_PARTITIONS) {
+            val slot = (partHead + p) % NUM_PARTITIONS
+            val xr = xSpecRe[slot]
+            val xi = xSpecIm[slot]
+            val fwr = fgWRe[p]
+            val fwi = fgWIm[p]
+            val swr = shWRe[p]
+            val swi = shWIm[p]
+            for (k in 0 until NUM_BINS) {
+                val xrk = xr[k]
+                val xik = xi[k]
+                fgSumRe[k] += xrk * fwr[k] - xik * fwi[k]
+                fgSumIm[k] += xrk * fwi[k] + xik * fwr[k]
+                shSumRe[k] += xrk * swr[k] - xik * swi[k]
+                shSumIm[k] += xrk * swi[k] + xik * swr[k]
+            }
+        }
+        mirrorConjugateSymmetric(fgSumRe, fgSumIm)
+        mirrorConjugateSymmetric(shSumRe, shSumIm)
+        EchoDspFft.ifft(fgSumRe, fgSumIm)
+        EchoDspFft.ifft(shSumRe, shSumIm)
+
+        var fgErrPower = 0f
+        var shErrPower = 0f
+        var fgEchoPower = 0f
+        var shEchoPower = 0f
+        var fgCross = 0f
+        var shCross = 0f
+        val tailOffset = FFT_SIZE - FRAME_16K
+
+        for (m in 0 until FRAME_16K) {
+            val mic = mic16k[m]
+            val fHat = fgSumRe[tailOffset + m]
+            val sHat = shSumRe[tailOffset + m]
+            fgEcho16k[m] = fHat
+            shEcho16k[m] = sHat
+            val fErr = mic - fHat
+            val sErr = mic - sHat
+            shErr16k[m] = sErr
+            fgErrPower += fErr * fErr
+            shErrPower += sErr * sErr
+            fgEchoPower += fHat * fHat
+            shEchoPower += sHat * sHat
+            fgCross += mic * fHat
+            shCross += mic * sHat
+        }
+        fgErrPower /= FRAME_16K
+        shErrPower /= FRAME_16K
+        fgEchoPower /= FRAME_16K
+        shEchoPower /= FRAME_16K
+
+        if (shErrPower < fgErrPower * 0.92f && shErrPower < micPower16k * 0.94f && shCross > 0f) {
+            copyWeights(shWRe, shWIm, fgWRe, fgWIm)
+            shEcho16k.copyInto(fgEcho16k)
+            fgErrPower = shErrPower
+            fgEchoPower = shEchoPower
+            fgCross = shCross
+        } else if (shErrPower > max(micPower16k, fgErrPower) * 1.75f && micPower16k > 1e-6f) {
+            copyWeights(fgWRe, fgWIm, shWRe, shWIm)
+            for (m in 0 until FRAME_16K) {
+                shErr16k[m] = mic16k[m] - fgEcho16k[m]
+            }
+            shErrPower = fgErrPower
+        }
+
+        val useForeground = fgErrPower <= shErrPower && fgErrPower < micPower16k * 0.985f && fgCross > 0f
+        val useShadow = !useForeground && shErrPower < micPower16k * 0.985f && shCross > 0f
+        val chosenEchoPower: Float
+        val chosenErrPower: Float
+        val chosenCross: Float
+        val improved: Boolean
+
+        if (useForeground) {
+            fgEcho16k.copyInto(linearEcho16k)
+            for (m in 0 until FRAME_16K) err16k[m] = mic16k[m] - fgEcho16k[m]
+            chosenEchoPower = fgEchoPower
+            chosenErrPower = fgErrPower
+            chosenCross = fgCross
+            improved = true
+        } else if (useShadow) {
+            shEcho16k.copyInto(linearEcho16k)
+            shErr16k.copyInto(err16k)
+            chosenEchoPower = shEchoPower
+            chosenErrPower = shErrPower
+            chosenCross = shCross
+            improved = true
+        } else {
+            linearEcho16k.fill(0f)
+            mic16k.copyInto(err16k)
+            chosenEchoPower = 0f
+            chosenErrPower = micPower16k
+            chosenCross = 0f
+            improved = false
+        }
+
+        fftRe.fill(0f, 0, tailOffset)
+        System.arraycopy(shErr16k, 0, fftRe, tailOffset, FRAME_16K)
+        fftIm.fill(0f)
+        EchoDspFft.fft(fftRe, fftIm)
+
+        for (k in 0 until NUM_BINS) {
+            var totalXPower = 0f
+            for (p in 0 until NUM_PARTITIONS) {
+                val xr = xSpecRe[p][k]
+                val xi = xSpecIm[p][k]
+                totalXPower += xr * xr + xi * xi
+            }
+            val smoothed = 0.82f * smoothFarBinPower[k] + 0.18f * totalXPower
+            smoothFarBinPower[k] = smoothed
+            val er = fftRe[k]
+            val ei = fftIm[k]
+            val errSpecPow = er * er + ei * ei
+            val normX = max(smoothed, totalXPower) * HOP_TO_FFT_RATIO
+            if (normX > MIN_ADAPT_BIN_POWER) {
+                val baseStep = SH_NLMS_MU / (normX + 1.5f * errSpecPow + NLMS_BIN_REG)
+                for (p in 0 until NUM_PARTITIONS) {
+                    val slot = (partHead + p) % NUM_PARTITIONS
+                    val xrk = xSpecRe[slot][k]
+                    val xik = xSpecIm[slot][k]
+                    val step = baseStep * PARTITION_MU_SCALE[p]
+                    shWRe[p][k] = shWRe[p][k] * WEIGHT_LEAKAGE + step * (xrk * er + xik * ei)
+                    shWIm[p][k] = shWIm[p][k] * WEIGHT_LEAKAGE + step * (xrk * ei - xik * er)
+                }
+            }
+        }
+
+        constrainPartition(0)
+        constrainPartition(constrainCursor)
+        constrainCursor = if (constrainCursor + 1 >= NUM_PARTITIONS) 1 else constrainCursor + 1
+
+        val coherence =
+            if (improved && micPower16k > 1e-9f && chosenEchoPower > 1e-9f) {
+                val c = chosenCross / (FRAME_16K * sqrt(micPower16k * chosenEchoPower) + 1e-9f)
+                (c * c).coerceIn(0f, 1f)
+            } else {
+                0f
+            }
+        return LinearResult(improved, chosenErrPower, chosenEchoPower, coherence)
+    }
+
+    private fun constrainPartition(partition: Int) {
+        val wr = shWRe[partition]
+        val wi = shWIm[partition]
+        System.arraycopy(wr, 0, fftRe, 0, NUM_BINS)
+        System.arraycopy(wi, 0, fftIm, 0, NUM_BINS)
+        fftIm[0] = 0f
+        fftIm[HALF_FFT] = 0f
+        mirrorConjugateSymmetric(fftRe, fftIm)
+        EchoDspFft.ifft(fftRe, fftIm)
+        fftRe.fill(0f, FRAME_16K, FFT_SIZE)
+        fftIm.fill(0f)
+        EchoDspFft.fft(fftRe, fftIm)
+        System.arraycopy(fftRe, 0, wr, 0, NUM_BINS)
+        System.arraycopy(fftIm, 0, wi, 0, NUM_BINS)
+        wi[0] = 0f
+        wi[HALF_FFT] = 0f
+    }
+
+    private fun runSpectralSuppressor(
+        alignedFarStart: Int,
+        farActive: Boolean,
+        linearImproved: Boolean,
+        micPower16k: Float,
+        errPower16k: Float,
+        estEchoPower16k: Float,
+        linearCoherence: Float,
+        alignedFarPower: Float,
+        maxPlausibleFarPower: Float,
+        highMicPower: Float,
+    ): Float {
+        shiftAndAppendStft(stftErrBuf, err16k, 0)
+        shiftAndAppendStft(stftFarBuf, farHistory16k, alignedFarStart)
+        shiftAndAppendStft(stftEchoBuf, linearEcho16k, 0)
+        shiftAndAppendStft(stftMicBuf, mic16k, 0)
+
+        var totalReverbBin = 0f
+        for (k in 0 until NUM_BINS) totalReverbBin += reverbBinPower[k]
+        val tailInaudible = totalReverbBin < 1e-7f && reverbHighPower < 1e-9f
+        val postHangoverSpeech = nearSpeechHold > 0.5f && totalReverbBin < 5e-4f
+        if (!farActive && (tailInaudible || postHangoverSpeech)) {
+            if (!tailInaudible) {
+                for (k in 0 until NUM_BINS) reverbBinPower[k] *= REVERB_DECAY
+                reverbHighPower *= REVERB_DECAY
+            }
+            if (micPower16k > NEAR_SPEECH_TOTAL_FLOOR) {
+                nearSpeechHold = 1f
+            } else {
+                nearSpeechHold = max(0f, nearSpeechHold - NEAR_SPEECH_HOLD_DECAY)
+            }
+            smoothBinGain.fill(1f)
+            val win = EchoDspFft.sqrtHann320
+            for (m in 0 until FRAME_16K) {
+                val w0 = win[m]
+                val w1 = win[m + FRAME_16K]
+                clean16k[m] = stftOlaBuf[m] + stftErrBuf[m] * (w0 * w0)
+                stftOlaBuf[m] = stftErrBuf[m + FRAME_16K] * (w1 * w1)
+            }
+            return 1f
+        }
+
+        val win = EchoDspFft.sqrtHann320
+        for (n in 0 until STFT_WIN) {
+            val w = win[n]
+            fftRe[n] = stftErrBuf[n] * w
+            fftIm[n] = stftFarBuf[n] * w
+        }
+        fftRe.fill(0f, STFT_WIN, FFT_SIZE)
+        fftIm.fill(0f, STFT_WIN, FFT_SIZE)
+        EchoDspFft.fft(fftRe, fftIm)
+        EchoDspFft.unpackPairedRealSpectra(fftRe, fftIm, errSpecRe, errSpecIm, farSpecRe, farSpecIm)
+
+        for (n in 0 until STFT_WIN) {
+            val w = win[n]
+            fftRe[n] = stftEchoBuf[n] * w
+            fftIm[n] = stftMicBuf[n] * w
+        }
+        fftRe.fill(0f, STFT_WIN, FFT_SIZE)
+        fftIm.fill(0f, STFT_WIN, FFT_SIZE)
+        EchoDspFft.fft(fftRe, fftIm)
+        EchoDspFft.unpackPairedRealSpectra(fftRe, fftIm, echoSpecRe, echoSpecIm, micSpecRe, micSpecIm)
+
+        for (k in 0 until NUM_BINS) {
+            errBinPower[k] = (errSpecRe[k] * errSpecRe[k] + errSpecIm[k] * errSpecIm[k]) * INV_STFT_NORM
+            farBinPower[k] = (farSpecRe[k] * farSpecRe[k] + farSpecIm[k] * farSpecIm[k]) * INV_STFT_NORM
+            echoBinPower[k] = (echoSpecRe[k] * echoSpecRe[k] + echoSpecIm[k] * echoSpecIm[k]) * INV_STFT_NORM
+            micBinPower[k] = (micSpecRe[k] * micSpecRe[k] + micSpecIm[k] * micSpecIm[k]) * INV_STFT_NORM
+        }
+
+        val refFarPower =
+            if (delayLocked && framesSinceLagLock >= 4) {
+                max(alignedFarPower, 0.25f * recentFarPeakPower)
+            } else {
+                max(alignedFarPower, maxPlausibleFarPower)
+            }
+
+        // Before initial delay lock settles on a fresh route/talkspurt (when user was not already speaking),
+        // fast-raise couplingRatio to match high hardware loudspeaker volume so loud onset echo never masquerades as double-talk.
+        val inInitialEchoOnset = (!delayLocked || initialLockSettledFrames < INITIAL_LOCK_SETTLE_FRAMES) && nearSpeechHold < 0.20f
+        if (inInitialEchoOnset && refFarPower > 2e-5f && micPower16k > couplingRatio * refFarPower) {
+            val onsetObserved = (micPower16k / (refFarPower + 1e-8f)).coerceIn(MIN_COUPLING_RATIO, MAX_COUPLING_RATIO)
+            couplingRatio = max(couplingRatio, 0.90f * onsetObserved)
+        }
+
+        val erleRatio =
+            if (linearImproved) {
+                (errPower16k / (micPower16k + 1e-9f)).coerceIn(0.02f, 1f)
+            } else {
+                1f
+            }
+        val preLockBroadbandFar =
+            if (!delayLocked || initialLockSettledFrames < INITIAL_LOCK_SETTLE_FRAMES) {
+                couplingRatio * max(maxPlausibleFarPower, 0.80f * recentFarPeakPower) * INV_SPEECH_BINS
+            } else {
+                0f
+            }
+
+        var totalRawEchoBin = 0f
+        for (k in 0 until NUM_BINS) {
+            val raw = couplingRatio * farBinPower[k] + preLockBroadbandFar
+            rawEchoBin[k] = raw
+            totalRawEchoBin += raw
+        }
+        val smartPaImdPerBin = NONLINEAR_IMD_RATIO * totalRawEchoBin / NUM_BINS
+
+        var totalErrBinPower = 0f
+        var totalExpectedEcho = 0f
+        var unexplainedSpeechPower = 0f
+        var unexplainedSpeechBins = 0
+
+        for (k in 0 until NUM_BINS) {
+            val resP = errBinPower[k]
+            totalErrBinPower += resP
+            val drive = max(echoBinPower[k], rawEchoBin[k])
+            val rev = REVERB_DECAY * reverbBinPower[k] + (1f - REVERB_DECAY) * drive
+            reverbBinPower[k] = rev
+
+            var harmonicEcho = smartPaImdPerBin
+            if (k >= 6) {
+                harmonicEcho += HARMONIC_2F_RATIO * rawEchoBin[k / 2]
+                harmonicEcho += HARMONIC_3F_RATIO * rawEchoBin[k / 3]
+                harmonicEcho += HARMONIC_4F_RATIO * rawEchoBin[k / 4]
+                harmonicEcho += HARMONIC_5F_RATIO * rawEchoBin[k / 5]
+            }
+
+            val linearRes = max(erleRatio * max(echoBinPower[k], 0.65f * rawEchoBin[k]), NONLINEAR_BASE_THD * rawEchoBin[k])
+            val expected = linearRes + harmonicEcho + REVERB_TAIL_WEIGHT * rev
+            targetBinGain[k] = expected
+            totalExpectedEcho += expected
+
+            if (k in SPEECH_BIN_MIN..SPEECH_BIN_MAX) {
+                if (resP > NEAR_BIN_RATIO * (expected + NEAR_BIN_ABS_FLOOR) && resP > 1.8f * rawEchoBin[k]) {
+                    unexplainedSpeechBins++
+                    unexplainedSpeechPower += (resP - expected)
+                }
+            }
+        }
+
+        val envelopeCorrAtLock = computeEnvelopeCorrelation(lockedLagBin)
+        val pureEchoLikely =
+            inInitialEchoOnset ||
+                (linearImproved && erleRatio < 0.24f && linearCoherence > 0.78f && unexplainedSpeechBins <= 2) ||
+                (envelopeCorrAtLock > 0.82f && unexplainedSpeechBins <= 2)
+
+        val nearSpeechTriggered =
+            !pureEchoLikely &&
+                (
+                    (
+                        unexplainedSpeechBins >= 3 &&
+                            unexplainedSpeechPower > max(0.32f * totalExpectedEcho, NEAR_SPEECH_TOTAL_FLOOR)
+                    ) ||
+                        (
+                            totalErrBinPower > DOUBLE_TALK_BROADBAND_RATIO * (totalExpectedEcho + NEAR_SPEECH_TOTAL_FLOOR) &&
+                                linearCoherence < 0.72f &&
+                                envelopeCorrAtLock < 0.74f
+                        )
+                )
+
+        // Never fast-drain nearSpeechHold across inter-syllable consonant valleys (~80..180 ms) once user speech starts!
+        nearSpeechHold =
+            if (nearSpeechTriggered) {
+                1f
+            } else {
+                max(0f, nearSpeechHold - NEAR_SPEECH_HOLD_DECAY)
+            }
+
+        // Update coupling ratio strictly on confirmed single-talk echo frames so user speech never inflates coupling.
+        if (refFarPower > 2e-5f && !nearSpeechTriggered && nearSpeechHold < 0.20f) {
+            val echoRefPower =
+                if (linearImproved && estEchoPower16k > 1e-7f && !pureEchoLikely) {
+                    estEchoPower16k
+                } else {
+                    micPower16k
+                }
+            val observed = (echoRefPower / (refFarPower + 1e-8f)).coerceIn(MIN_COUPLING_RATIO, MAX_COUPLING_RATIO)
+            val rate =
+                if (observed > couplingRatio && (inInitialEchoOnset || envelopeCorrAtLock > 0.45f || pureEchoLikely)) {
+                    0.30f
+                } else if (pureEchoLikely || linearCoherence > 0.45f) {
+                    0.08f
+                } else {
+                    0f
+                }
+            if (rate > 0f) {
+                couplingRatio = (1f - rate) * couplingRatio + rate * observed
+            }
+        }
+
+        val overSub = OVER_SUB_SINGLE_TALK - nearSpeechHold * (OVER_SUB_SINGLE_TALK - OVER_SUB_DOUBLE_TALK)
+        val gainFloor =
+            if (nearSpeechHold > 0.05f) {
+                MIN_GAIN_SINGLE_TALK + nearSpeechHold * (MIN_GAIN_DOUBLE_TALK - MIN_GAIN_SINGLE_TALK)
+            } else {
+                MIN_GAIN_SINGLE_TALK
+            }
+
+        for (k in 0 until NUM_BINS) {
+            val expected = targetBinGain[k]
+            val resP = errBinPower[k]
+            val overExpected = overSub * expected
+            val rawGain =
+                if (overExpected < BIN_ECHO_ABS_MIN) {
+                    1f
+                } else if (resP <= overExpected + BIN_ECHO_GATE_FLOOR && nearSpeechHold < 0.20f) {
+                    MIN_GAIN_SINGLE_TALK
+                } else {
+                    val postSnr = max(0f, resP / (overExpected + 1e-10f) - 1f)
+                    (postSnr / (0.75f + postSnr)).coerceIn(gainFloor, 1f)
+                }
+            targetBinGain[k] = rawGain
+        }
+
+        val sideW = if (nearSpeechHold > 0.3f) 0.15f else 0.25f
+        val centerW = 1f - 2f * sideW
+        freqSmoothedGain[0] = (centerW + sideW) * targetBinGain[0] + sideW * targetBinGain[1]
+        for (k in 1 until NUM_BINS - 1) {
+            freqSmoothedGain[k] = sideW * targetBinGain[k - 1] + centerW * targetBinGain[k] + sideW * targetBinGain[k + 1]
+        }
+        freqSmoothedGain[NUM_BINS - 1] =
+            (centerW + sideW) * targetBinGain[NUM_BINS - 1] + sideW * targetBinGain[NUM_BINS - 2]
+
+        val attackAlpha = if (nearSpeechHold > 0.3f) 0.70f else 0.30f
+        val releaseAlpha = if (nearSpeechHold > 0.3f) 0.22f else 0.80f
+        for (k in 0 until NUM_BINS) {
+            val target = freqSmoothedGain[k]
+            val prev = smoothBinGain[k]
+            val alpha = if (target > prev) attackAlpha else releaseAlpha
+            val g = prev + alpha * (target - prev)
+            smoothBinGain[k] = g
+            fftRe[k] = errSpecRe[k] * g
+            fftIm[k] = errSpecIm[k] * g
+        }
+        fftIm[0] = 0f
+        fftIm[HALF_FFT] = 0f
+        mirrorConjugateSymmetric(fftRe, fftIm)
+        EchoDspFft.ifft(fftRe, fftIm)
+
+        for (m in 0 until FRAME_16K) {
+            clean16k[m] = stftOlaBuf[m] + fftRe[m] * win[m]
+            stftOlaBuf[m] = fftRe[m + FRAME_16K] * win[m + FRAME_16K]
+        }
+
+        val alignedHighFar = farHighBandHistory[lockedLagBin.coerceIn(0, farHighBandHistory.lastIndex)]
+        val highEchoDrive = couplingRatio * (alignedHighFar + HIGH_HARMONIC_SPILL * refFarPower)
+        reverbHighPower = REVERB_DECAY * reverbHighPower + (1f - REVERB_DECAY) * highEchoDrive
+        val expectedHighEcho = highEchoDrive + REVERB_TAIL_WEIGHT * reverbHighPower
+
+        var upperSpeechGainAvg = 0f
+        for (k in 160 until 240) upperSpeechGainAvg += smoothBinGain[k]
+        upperSpeechGainAvg /= 80f
+
+        return if (nearSpeechHold > 0.35f) {
+            val snrHigh = max(0f, highMicPower / (OVER_SUB_DOUBLE_TALK * expectedHighEcho + 1e-10f) - 1f)
+            max(upperSpeechGainAvg, (snrHigh / (1.2f + snrHigh))).coerceIn(gainFloor * 0.8f, 1f)
+        } else if (expectedHighEcho > 1e-9f || activeHangoverFrames > 0) {
+            min(upperSpeechGainAvg, gainFloor).coerceIn(MIN_GAIN_SINGLE_TALK, 1f)
+        } else {
+            1f
+        }
     }
 
     private fun pushFarFrame(
@@ -387,20 +800,56 @@ internal class SpeakerEchoCanceller(
 
         System.arraycopy(farHistory4k, FRAME_4K, farHistory4k, 0, HISTORY_4K_LEN - FRAME_4K)
         val dstOffset = HISTORY_4K_LEN - FRAME_4K
+        var env0 = 0f
+        var env1 = 0f
         for (k in 0 until FRAME_4K) {
             val base = k * 4
             val avg = 0.25f * (frame16k[base] + frame16k[base + 1] + frame16k[base + 2] + frame16k[base + 3])
+            val sq = avg * avg
+            if (k < HALF_FRAME_4K) env0 += sq else env1 += sq
             val pre = avg - PRE_EMPHASIS * farPreEmphPrev
             farPreEmphPrev = avg
             farHistory4k[dstOffset + k] = pre
         }
 
-        // Each 10 ms frame shifts two 5 ms bins in the high-band power delay line.
+        System.arraycopy(farEnvHistory, 2, farEnvHistory, 0, ENV_HISTORY_LEN - 2)
+        farEnvHistory[ENV_HISTORY_LEN - 2] = sqrt(env0 / HALF_FRAME_4K)
+        farEnvHistory[ENV_HISTORY_LEN - 1] = sqrt(env1 / HALF_FRAME_4K)
+
         for (i in farHighBandHistory.lastIndex downTo 2) {
             farHighBandHistory[i] = farHighBandHistory[i - 2]
         }
         farHighBandHistory[1] = highBandPower
         farHighBandHistory[0] = highBandPower
+    }
+
+    private fun alignedHistoryEnd16k(): Int {
+        val lagSamples16k = (lockedLagBin * LAG_STEP_SAMPLES_16K - FILTER_LEAD_SAMPLES_16K).coerceIn(0, MAX_OFFSET_16K)
+        return HISTORY_16K_LEN - lagSamples16k
+    }
+
+    private fun pushAlignedFarPartitionSpectrum() {
+        partHead = (partHead + NUM_PARTITIONS - 1) % NUM_PARTITIONS
+        computeFarSpectrumAtEnd(alignedHistoryEnd16k(), partHead)
+    }
+
+    private fun rebuildFarPartitionSpectra() {
+        val alignedEnd = alignedHistoryEnd16k()
+        partHead = 0
+        for (p in 0 until NUM_PARTITIONS) {
+            computeFarSpectrumAtEnd(alignedEnd - p * FRAME_16K, p)
+        }
+    }
+
+    private fun computeFarSpectrumAtEnd(
+        endIndex16k: Int,
+        slot: Int,
+    ) {
+        System.arraycopy(farHistory16k, endIndex16k - FFT_SIZE, fftRe, 0, FFT_SIZE)
+        fftIm.fill(0f)
+        EchoDspFft.fft(fftRe, fftIm)
+        System.arraycopy(fftRe, 0, xSpecRe[slot], 0, NUM_BINS)
+        System.arraycopy(fftIm, 0, xSpecIm[slot], 0, NUM_BINS)
     }
 
     private fun updateDelayEstimate(mic4kEnergy: Float) {
@@ -427,43 +876,145 @@ internal class SpeakerEchoCanceller(
             corrFarEnergy[bin] = smoothedFarE
 
             val denom = sqrt(corrMicEnergy * max(smoothedFarE, 1e-8f)) + 1e-7f
-            val normCorr = if (smoothedFarE > 1e-6f) abs(smoothedCross) / denom else 0f
-            if (bin == lockedLagBin) currentBinScore = normCorr
-            if (normCorr > bestScore) {
-                bestScore = normCorr
+            val waveCorr = if (smoothedFarE > 1e-6f) abs(smoothedCross) / denom else 0f
+            val envCorr = if (smoothedFarE > 1e-6f) max(0f, computeEnvelopeCorrelation(bin)) else 0f
+            val score = (0.68f * waveCorr + 0.32f * envCorr) * (1f - CAUSAL_LAG_PENALTY * bin)
+
+            if (bin == lockedLagBin) currentBinScore = score
+            if (score > bestScore) {
+                bestScore = score
                 bestBin = bin
             }
         }
 
-        if (bestScore >= MIN_LOCK_CORRELATION) {
-            val shouldSwitch = !delayLocked || (bestBin != lockedLagBin && bestScore > currentBinScore * LAG_SWITCH_HYSTERESIS + 0.04f)
+        if (bestScore >= MIN_LOCK_SCORE) {
+            val outsideSweetSpot = bestBin < lockedLagBin - 1 || bestBin > lockedLagBin + 10
+            val decisiveImprovement = bestScore > currentBinScore * LAG_SWITCH_HYSTERESIS + 0.05f
+            val shouldSwitch =
+                !delayLocked ||
+                    (bestBin != lockedLagBin && (outsideSweetSpot || decisiveImprovement) && bestScore > currentBinScore + 0.04f)
             if (shouldSwitch) {
-                val deltaBins = bestBin - lockedLagBin
-                if (delayLocked && deltaBins != 0) {
-                    shiftWeights(deltaBins * LAG_STEP_SAMPLES_16K)
+                if (delayLocked) {
+                    val deltaSamples16k = (bestBin - lockedLagBin) * LAG_STEP_SAMPLES_16K
+                    shiftPartitionWeights(deltaSamples16k)
                 }
                 lockedLagBin = bestBin
                 delayLocked = true
+                framesSinceLagLock = 0
             }
         }
     }
 
-    private fun shiftWeights(deltaSamples16k: Int) {
-        if (abs(deltaSamples16k) >= FILTER_TAPS_16K) {
-            weights.fill(0f)
+    private fun computeEnvelopeCorrelation(lagBin: Int): Float {
+        val start = ENV_HISTORY_LEN - ENV_WINDOW_BINS - lagBin.coerceIn(0, MAX_LAG_BINS)
+        if (start < 0) return 0f
+        var meanM = 0f
+        var meanF = 0f
+        for (i in 0 until ENV_WINDOW_BINS) {
+            meanM += micEnvHistory[i]
+            meanF += farEnvHistory[start + i]
+        }
+        meanM /= ENV_WINDOW_BINS
+        meanF /= ENV_WINDOW_BINS
+        if (meanF < 1e-4f || meanM < 1e-4f) return 0f
+
+        var cov = 0f
+        var varM = 0f
+        var varF = 0f
+        for (i in 0 until ENV_WINDOW_BINS) {
+            val dm = micEnvHistory[i] - meanM
+            val df = farEnvHistory[start + i] - meanF
+            cov += dm * df
+            varM += dm * dm
+            varF += df * df
+        }
+        if (varF < 1e-8f || varM < 1e-8f) return 0f
+        return (cov / (sqrt(varM * varF) + 1e-8f)).coerceIn(-1f, 1f)
+    }
+
+    private fun shiftPartitionWeights(deltaSamples16k: Int) {
+        if (abs(deltaSamples16k) >= TOTAL_FILTER_TAPS_16K) {
+            for (p in 0 until NUM_PARTITIONS) {
+                fgWRe[p].fill(0f)
+                fgWIm[p].fill(0f)
+                shWRe[p].fill(0f)
+                shWIm[p].fill(0f)
+            }
             return
         }
+        shiftWeightBank(fgWRe, fgWIm, deltaSamples16k)
+        shiftWeightBank(shWRe, shWIm, deltaSamples16k)
+    }
+
+    private fun shiftWeightBank(
+        wRe: Array<FloatArray>,
+        wIm: Array<FloatArray>,
+        deltaSamples16k: Int,
+    ) {
+        for (p in 0 until NUM_PARTITIONS) {
+            System.arraycopy(wRe[p], 0, fftRe, 0, NUM_BINS)
+            System.arraycopy(wIm[p], 0, fftIm, 0, NUM_BINS)
+            fftIm[0] = 0f
+            fftIm[HALF_FFT] = 0f
+            mirrorConjugateSymmetric(fftRe, fftIm)
+            EchoDspFft.ifft(fftRe, fftIm)
+            System.arraycopy(fftRe, 0, shiftTapsScratch, p * FRAME_16K, FRAME_16K)
+        }
+        shiftedTapsScratch.fill(0f)
         if (deltaSamples16k > 0) {
-            // Lag increased -> impulse moved earlier in weight index (shift left).
-            val keep = FILTER_TAPS_16K - deltaSamples16k
-            System.arraycopy(weights, deltaSamples16k, weights, 0, keep)
-            weights.fill(0f, keep, FILTER_TAPS_16K)
+            val keep = TOTAL_FILTER_TAPS_16K - deltaSamples16k
+            System.arraycopy(shiftTapsScratch, deltaSamples16k, shiftedTapsScratch, 0, keep)
         } else if (deltaSamples16k < 0) {
             val shift = -deltaSamples16k
-            val keep = FILTER_TAPS_16K - shift
-            System.arraycopy(weights, 0, weights, shift, keep)
-            weights.fill(0f, 0, shift)
+            val keep = TOTAL_FILTER_TAPS_16K - shift
+            System.arraycopy(shiftTapsScratch, 0, shiftedTapsScratch, shift, keep)
+        } else {
+            return
         }
+        for (p in 0 until NUM_PARTITIONS) {
+            System.arraycopy(shiftedTapsScratch, p * FRAME_16K, fftRe, 0, FRAME_16K)
+            fftRe.fill(0f, FRAME_16K, FFT_SIZE)
+            fftIm.fill(0f)
+            EchoDspFft.fft(fftRe, fftIm)
+            System.arraycopy(fftRe, 0, wRe[p], 0, NUM_BINS)
+            System.arraycopy(fftIm, 0, wIm[p], 0, NUM_BINS)
+            wIm[p][0] = 0f
+            wIm[p][HALF_FFT] = 0f
+        }
+    }
+
+    private fun copyWeights(
+        srcRe: Array<FloatArray>,
+        srcIm: Array<FloatArray>,
+        dstRe: Array<FloatArray>,
+        dstIm: Array<FloatArray>,
+    ) {
+        for (p in 0 until NUM_PARTITIONS) {
+            System.arraycopy(srcRe[p], 0, dstRe[p], 0, NUM_BINS)
+            System.arraycopy(srcIm[p], 0, dstIm[p], 0, NUM_BINS)
+        }
+    }
+
+    private fun mirrorConjugateSymmetric(
+        re: FloatArray,
+        im: FloatArray,
+    ) {
+        im[0] = 0f
+        im[HALF_FFT] = 0f
+        for (k in 1 until HALF_FFT) {
+            val nk = FFT_SIZE - k
+            re[nk] = re[k]
+            im[nk] = -im[k]
+        }
+    }
+
+    private fun shiftAndAppendStft(
+        stftBuf: FloatArray,
+        src: FloatArray,
+        srcOffset: Int,
+    ) {
+        System.arraycopy(stftBuf, FRAME_16K, stftBuf, 0, FRAME_16K)
+        System.arraycopy(src, srcOffset, stftBuf, FRAME_16K, FRAME_16K)
     }
 
     private fun framePower(
@@ -480,58 +1031,87 @@ internal class SpeakerEchoCanceller(
     }
 
     private companion object {
-        const val FRAME_48K = 480
-        const val FRAME_16K = 160
+        const val FRAME_48K = EchoDspFft.FRAME_48K
+        const val FRAME_16K = EchoDspFft.FRAME_16K
         const val FRAME_4K = 40
+        const val HALF_FRAME_4K = 20
+
+        const val FFT_SIZE = EchoDspFft.FFT_SIZE
+        const val HALF_FFT = EchoDspFft.HALF_FFT
+        const val NUM_BINS = EchoDspFft.NUM_BINS
+        const val STFT_WIN = EchoDspFft.STFT_WINDOW_16K
+        const val HOP_TO_FFT_RATIO = FRAME_16K.toFloat() / FFT_SIZE
+
+        const val NUM_PARTITIONS = 8
+        const val TOTAL_FILTER_TAPS_16K = NUM_PARTITIONS * FRAME_16K
+        const val ACTIVE_WINDOW_16K = 4 * FRAME_16K
 
         const val LAG_STEP_MS = 5
         const val LAG_STEP_SAMPLES_16K = 80
         const val LAG_STEP_SAMPLES_4K = 20
-        const val MAX_LAG_BINS = 80 // 80 * 5 ms = 400 ms maximum acoustic + buffer delay
+        const val MAX_LAG_BINS = 80
         const val NUM_LAG_BINS = MAX_LAG_BINS + 1
-        const val DEFAULT_LAG_BIN = 8 // 40 ms initial prior
+        const val DEFAULT_LAG_BIN = 10
+        const val FILTER_LEAD_SAMPLES_16K = 160
 
-        const val FILTER_TAPS_16K = 640 // 40 ms adaptive linear filter at 16 kHz
-        const val FILTER_LEAD_SAMPLES_16K = 80 // 5 ms lead before locked coarse lag
         const val MAX_OFFSET_16K = MAX_LAG_BINS * LAG_STEP_SAMPLES_16K
-        const val HISTORY_16K_LEN = MAX_OFFSET_16K + FILTER_TAPS_16K + FRAME_16K
+        const val HISTORY_16K_LEN = MAX_OFFSET_16K + (NUM_PARTITIONS - 1) * FRAME_16K + FFT_SIZE
         const val HISTORY_4K_LEN = MAX_LAG_BINS * LAG_STEP_SAMPLES_4K + FRAME_4K
+
+        const val ENV_WINDOW_BINS = 36
+        const val ENV_HISTORY_LEN = MAX_LAG_BINS + ENV_WINDOW_BINS + 4
 
         const val PCM16_TO_FLOAT = 1f / 32768f
         const val FLOAT_TO_PCM16 = 32768f
-        const val ONE_THIRD = 1f / 3f
-        const val TWO_THIRDS = 2f / 3f
+        const val INV_STFT_NORM = 1f / (FFT_SIZE * FRAME_16K)
 
         const val PRE_EMPHASIS = 0.88f
-        const val BAND_SPLIT_ALPHA = 0.42f
-        const val CORR_SMOOTH = 0.88f
-        const val MIN_LOCK_CORRELATION = 0.30f
-        const val LAG_SWITCH_HYSTERESIS = 1.15f
+        const val CORR_SMOOTH = 0.86f
+        const val MIN_LOCK_SCORE = 0.28f
+        const val LAG_SWITCH_HYSTERESIS = 1.18f
+        const val CAUSAL_LAG_PENALTY = 0.0018f
 
-        const val NLMS_MU = 0.32f
-        const val NLMS_REGULARIZATION = 1e-4f
-        const val MIN_ADAPT_NORM = 2e-4f
-        const val WEIGHT_LEAKAGE = 0.9999f
-        const val MAX_WEIGHT_NORM_SQ = 6.0f
+        const val SH_NLMS_MU = 0.55f
+        const val NLMS_BIN_REG = 2e-4f
+        const val MIN_ADAPT_BIN_POWER = 1e-7f
+        const val WEIGHT_LEAKAGE = 0.99985f
 
-        const val INITIAL_COUPLING_RATIO = 0.40f
+        val PARTITION_MU_SCALE = floatArrayOf(1.35f, 1.15f, 1.00f, 0.90f, 0.80f, 0.70f, 0.60f, 0.50f)
+
+        const val INITIAL_COUPLING_RATIO = 0.65f
         const val MIN_COUPLING_RATIO = 0.02f
-        const val MAX_COUPLING_RATIO = 2.0f
-        const val REVERB_DECAY = 0.78f
+        const val MAX_COUPLING_RATIO = 36.0f
+
+        const val REVERB_DECAY = 0.84f
+        const val REVERB_TAIL_WEIGHT = 0.48f
         const val ACTIVE_FAR_THRESHOLD = 1e-6f
-        const val HANGOVER_FRAMES = 16 // 160 ms reverberation tail hangover
+        const val HANGOVER_FRAMES = 10
+        const val INITIAL_LOCK_SETTLE_FRAMES = 6
 
-        const val NONLINEAR_THD_POWER_RATIO = 0.14f
-        const val NONLINEAR_HIGH_HARMONIC_RATIO = 0.18f
-        const val OVER_SUBTRACTION = 2.4f
-        const val ECHO_GATE_FLOOR = 2.5e-5f
-        const val DOUBLE_TALK_RESIDUAL_RATIO = 2.8f
-        const val DOUBLE_TALK_MIC_RATIO = 2.4f
-        const val NEAR_SPEECH_ABS_FLOOR = 6e-5f
+        const val NONLINEAR_BASE_THD = 0.18f
+        const val NONLINEAR_IMD_RATIO = 0.14f
+        const val HARMONIC_2F_RATIO = 0.22f
+        const val HARMONIC_3F_RATIO = 0.18f
+        const val HARMONIC_4F_RATIO = 0.09f
+        const val HARMONIC_5F_RATIO = 0.07f
+        const val HIGH_HARMONIC_SPILL = 0.22f
 
-        const val MIN_GAIN_SINGLE_TALK = 0.0012f // ~ -58 dB residual suppression on speaker echo
-        const val MIN_GAIN_DOUBLE_TALK = 0.22f
-        const val GAIN_ATTACK_STEP = 0.06f // fast opening on near-end speech onset
-        const val GAIN_RELEASE_STEP = 0.025f // smooth closing into echo suppression
+        const val SPEECH_BIN_MIN = 5
+        const val SPEECH_BIN_MAX = 148
+        const val INV_SPEECH_BINS = 1f / (SPEECH_BIN_MAX - SPEECH_BIN_MIN + 1)
+
+        const val NEAR_BIN_RATIO = 3.6f
+        const val NEAR_BIN_ABS_FLOOR = 1.0e-7f
+        const val NEAR_SPEECH_TOTAL_FLOOR = 2.0e-5f
+        const val DOUBLE_TALK_BROADBAND_RATIO = 2.4f
+        const val NEAR_SPEECH_HOLD_DECAY = 0.035f
+
+        const val OVER_SUB_SINGLE_TALK = 3.4f
+        const val OVER_SUB_DOUBLE_TALK = 1.0f
+        const val BIN_ECHO_GATE_FLOOR = 1.2e-7f
+        const val BIN_ECHO_ABS_MIN = 1.0e-9f
+
+        const val MIN_GAIN_SINGLE_TALK = 0.0003f
+        const val MIN_GAIN_DOUBLE_TALK = 0.40f
     }
 }

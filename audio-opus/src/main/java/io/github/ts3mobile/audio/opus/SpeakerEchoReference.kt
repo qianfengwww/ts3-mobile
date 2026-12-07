@@ -7,8 +7,9 @@ import java.util.concurrent.atomic.AtomicLong
  * Thread-safe far-end playback reference shared between [OpusAudioPlayer] and [OpusMicrophoneCapture].
  *
  * Accepts post-mix, post-limiter 48 kHz mono PCM from [PlaybackTimeline] without heap allocation on
- * the real-time playback worker, and retains already-rendered speaker blocks across natural talkspurt
- * drains so trailing loudspeaker echo and room reverberation can still be cancelled on capture.
+ * the real-time playback worker, mirrors any in-stream hardware silence padding via `firstFrame`
+ * continuity, decimates to 16 kHz with a 13-tap anti-aliasing FIR, and retains rendered speaker blocks
+ * across natural talkspurt drains so trailing loudspeaker echo and room reverberation are cancelled.
  */
 class SpeakerEchoReference {
     internal class Sink(val owner: SpeakerEchoReference) : PlaybackReferenceSink {
@@ -44,11 +45,17 @@ class SpeakerEchoReference {
     private var nextSequence = 1L
 
     private val partial48k = FloatArray(FRAME_SAMPLES_48K)
+    private val decimatorState12 = FloatArray(12)
+    private val decimatorWork492 = FloatArray(FRAME_SAMPLES_48K + 12)
+    private val interpState4 = FloatArray(4)
+    private val interpWork164 = FloatArray(FRAME_SAMPLES_16K + 4)
+    private val reconstructedLow48k = FloatArray(FRAME_SAMPLES_48K)
+    private val delay12State = FloatArray(12)
+
     private var partialOffset = 0
     private var expectedFrame = -1L
     private var blockPresentationNanos = 0L
     private var blockAcceptedAtNanos = 0L
-    private var filterLowState = 0f
 
     private val captureSubscribed = AtomicBoolean(false)
     private val routeEpochCounter = AtomicLong(1L)
@@ -107,10 +114,7 @@ class SpeakerEchoReference {
 
     internal fun onOutputInterrupted(nowNanos: Long = System.nanoTime()) {
         synchronized(lock) {
-            partialOffset = 0
-            expectedFrame = -1L
-            filterLowState = 0f
-            // Drop queued blocks that had not yet left the physical speaker when output was flushed.
+            resetStreamFilterStateLocked()
             var kept = 0
             val oldest = (headIndex - validCount + CAPACITY_BLOCKS) % CAPACITY_BLOCKS
             for (i in 0 until validCount) {
@@ -139,17 +143,17 @@ class SpeakerEchoReference {
 
     internal fun start() {
         synchronized(lock) {
-            partialOffset = 0
-            expectedFrame = -1L
-            filterLowState = 0f
+            resetStreamFilterStateLocked()
         }
     }
 
     internal fun discard() {
         synchronized(lock) {
-            partialOffset = 0
-            expectedFrame = -1L
-            filterLowState = 0f
+            if (partialOffset > 0) {
+                partial48k.fill(0f, partialOffset, FRAME_SAMPLES_48K)
+                commitBlockLocked()
+            }
+            resetStreamFilterStateLocked()
         }
     }
 
@@ -164,9 +168,14 @@ class SpeakerEchoReference {
         require(offset >= 0 && count >= 0 && offset + count <= samples.size)
         if (count == 0) return
         synchronized(lock) {
-            if (expectedFrame != -1L && expectedFrame != firstFrame) {
-                partialOffset = 0
-                filterLowState = 0f
+            if (expectedFrame != -1L && firstFrame != expectedFrame) {
+                val gap = firstFrame - expectedFrame
+                if (gap in 1..MAX_IN_STREAM_SILENCE_GAP_SAMPLES) {
+                    val gapStartPresentation = timing.presentationNanos - gap * NANOS_PER_SECOND / SAMPLE_RATE_48K
+                    appendZeroSamplesLocked(gap.toInt(), acceptedAt, gapStartPresentation)
+                } else {
+                    resetStreamFilterStateLocked()
+                }
             }
             expectedFrame = firstFrame + count
             for (i in 0 until count) {
@@ -183,14 +192,6 @@ class SpeakerEchoReference {
         }
     }
 
-    /**
-     * Polls the next unconsumed 10 ms far-end block for the capture pipeline.
-     *
-     * Because playback mixes 20 ms Opus frames (two 10 ms blocks per tick) while capture reads
-     * 10 ms frames, popping one block per 10 ms capture tick reconstructs a continuous, jitter-free
-     * far-end stream. If capture fell behind and the unconsumed backlog exceeds [MAX_UNCONSUMED_BACKLOG],
-     * older blocks are fast-forwarded into [skipSink] up to a bounded cap so delay stays current.
-     */
     internal fun pollForCapture(
         nowNanos: Long,
         out16k: FloatArray,
@@ -198,9 +199,7 @@ class SpeakerEchoReference {
     ): PollResult {
         synchronized(lock) {
             if (validCount == 0) return PollResult.Empty
-            val oldest = (headIndex - validCount + CAPACITY_BLOCKS) % CAPACITY_BLOCKS
 
-            // Expire ancient blocks (> 600 ms old) so stale audio from an earlier talkspurt never lingers.
             while (validCount > 0) {
                 val idx = (headIndex - validCount + CAPACITY_BLOCKS) % CAPACITY_BLOCKS
                 val slot = slots[idx]
@@ -227,13 +226,13 @@ class SpeakerEchoReference {
                 return PollResult.Empty
             }
 
-            // If capture stalled briefly and > MAX_UNCONSUMED_BACKLOG blocks accumulated, advance up to 3 blocks.
             var cursor = firstUnconsumedOffset
             var fastForwarded = 0
             while (unconsumedCount > MAX_UNCONSUMED_BACKLOG && fastForwarded < MAX_FAST_FORWARD_PER_TICK) {
-                val skipped = slots[(base + cursor) % CAPACITY_BLOCKS]
-                skipped.consumedByCapture = true
-                skipSink?.invoke(skipped.decimated16k, skipped.highBandPower)
+                val candidate = slots[(base + cursor) % CAPACITY_BLOCKS]
+                if (nowNanos - candidate.acceptedAtNanos <= STALLED_CAPTURE_AGE_NANOS) break
+                candidate.consumedByCapture = true
+                skipSink?.invoke(candidate.decimated16k, candidate.highBandPower)
                 cursor++
                 unconsumedCount--
                 fastForwarded++
@@ -256,34 +255,55 @@ class SpeakerEchoReference {
         }
     }
 
+    private fun appendZeroSamplesLocked(
+        zeroCount: Int,
+        acceptedAt: Long,
+        startPresentationNanos: Long,
+    ) {
+        for (i in 0 until zeroCount) {
+            if (partialOffset == 0) {
+                blockAcceptedAtNanos = acceptedAt
+                blockPresentationNanos = startPresentationNanos + i * NANOS_PER_SECOND / SAMPLE_RATE_48K
+            }
+            partial48k[partialOffset++] = 0f
+            if (partialOffset == FRAME_SAMPLES_48K) {
+                commitBlockLocked()
+                partialOffset = 0
+            }
+        }
+    }
+
     private fun commitBlockLocked() {
         val slot = slots[headIndex]
         headIndex = (headIndex + 1) % CAPACITY_BLOCKS
         if (validCount < CAPACITY_BLOCKS) validCount++
 
+        EchoDspFft.decimate48kTo16k(partial48k, decimatorState12, decimatorWork492, slot.decimated16k)
+        EchoDspFft.interpolate16kTo48k(slot.decimated16k, interpState4, interpWork164, reconstructedLow48k)
         var highSumSq = 0f
-        var low = filterLowState
-        for (m in 0 until FRAME_SAMPLES_16K) {
-            val idx = m * 3
-            val s0 = partial48k[idx]
-            val s1 = partial48k[idx + 1]
-            val s2 = partial48k[idx + 2]
-            // Symmetric 3-tap low-pass decimator centered at idx + 1.
-            slot.decimated16k[m] = 0.25f * s0 + 0.5f * s1 + 0.25f * s2
-            low += HIGH_SPLIT_ALPHA * (s0 - low)
-            val h0 = s0 - low
-            low += HIGH_SPLIT_ALPHA * (s1 - low)
-            val h1 = s1 - low
-            low += HIGH_SPLIT_ALPHA * (s2 - low)
-            val h2 = s2 - low
-            highSumSq += h0 * h0 + h1 * h1 + h2 * h2
+        for (i in 0 until 12) {
+            val h = delay12State[i] - reconstructedLow48k[i]
+            highSumSq += h * h
         }
-        filterLowState = low
+        for (i in 12 until FRAME_SAMPLES_48K) {
+            val h = partial48k[i - 12] - reconstructedLow48k[i]
+            highSumSq += h * h
+        }
+        System.arraycopy(partial48k, FRAME_SAMPLES_48K - 12, delay12State, 0, 12)
+
         slot.highBandPower = highSumSq / FRAME_SAMPLES_48K
         slot.sequence = nextSequence++
         slot.presentationNanos = blockPresentationNanos
         slot.acceptedAtNanos = blockAcceptedAtNanos
         slot.consumedByCapture = false
+    }
+
+    private fun resetStreamFilterStateLocked() {
+        partialOffset = 0
+        expectedFrame = -1L
+        decimatorState12.fill(0f)
+        interpState4.fill(0f)
+        delay12State.fill(0f)
     }
 
     private fun copySlot(
@@ -315,11 +335,12 @@ class SpeakerEchoReference {
         const val SAMPLE_RATE_48K = 48_000L
         const val NANOS_PER_SECOND = 1_000_000_000L
         const val PCM16_TO_FLOAT = 1f / 32768f
-        const val HIGH_SPLIT_ALPHA = 0.42f
-        const val MAX_BLOCK_AGE_NANOS = 600_000_000L
+        const val MAX_BLOCK_AGE_NANOS = 750_000_000L
+        const val STALLED_CAPTURE_AGE_NANOS = 260_000_000L
         const val FLUSH_PLAYED_SLACK_NANOS = 15_000_000L
-        const val MAX_UNCONSUMED_BACKLOG = 8
-        const val MAX_FAST_FORWARD_PER_TICK = 3
+        const val MAX_IN_STREAM_SILENCE_GAP_SAMPLES = 16 * FRAME_SAMPLES_48K
+        const val MAX_UNCONSUMED_BACKLOG = 28
+        const val MAX_FAST_FORWARD_PER_TICK = 4
         const val MAX_DELAY_HINT_MS = 400
     }
 }

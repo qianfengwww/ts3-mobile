@@ -221,7 +221,8 @@ not the measurement. Chat renders incoming/outgoing bubbles and centered system
 notes without changing message storage, visibility/read tracking or send outcomes.
 
 The Compose layer follows TailSync's warm Canvas palette, with a cream light
-default, coordinated warm dark tokens and restrained 4/6/10 dp geometry.
+default, dark warm-charcoal surfaces paired with low-glare neutral gray typography
+in Night Mode, and restrained 4/6/10 dp geometry.
 The app-owned `ThemePreferenceController` serializes a separate appearance
 DataStore (`ts3_appearance`) and publishes selection/save status, including atomic
 `toggleDark` switching exposed as a one-tap Moon/Sun action on `MainScreenAppBar`
@@ -434,6 +435,7 @@ from this project-specific decomposition policy.
 | `OpusMicrophoneCapture.kt` | Near 300 lines: capture lifecycle/worker glue; DSP assembly, gain, gate/onset and session queue now live in `MicrophoneCapturePipeline`, `MicrophoneFrameProcessor`, `VolumeGate`, `CaptureVoiceBuffer` | Keep lifecycle cohesive; extract AudioRecord construction if device-specific setup grows |
 | `Ts3jSessionClient.kt` | Above the boundary: connection, disconnect, bounded control checks and voice forwarding; snapshot mapping lives in `Ts3jEventAdapter` | Extract the failure/diagnostics helpers if the facade grows again |
 | `AudioDeviceRouter.kt` | Slightly above the boundary but still one cohesive routing responsibility | Extract device classification only if routing families or platform branches grow |
+| `SpeakerEchoCanceller.kt` | Above the boundary: real-time zero-allocation PBFDAF linear filter, coarse delay estimator and STFT residual suppressor sharing pre-allocated FFT scratch arrays (`EchoDspFft` and `SpeakerEchoReference` are already separate) | Extract the 4 kHz/envelope coarse delay estimator into a dedicated DSP collaborator if delay tracking or multi-mic support grows |
 
 The audio upgrade has completed the narrow playback output-control extraction
 in phase A1, independently of the broader coordinator work.
@@ -590,12 +592,14 @@ introduces SmartPA nonlinear harmonics, `TeamSpeakService` connects
 `OpusAudioPlayer` and `OpusMicrophoneCapture` through a lock-bounded
 `SpeakerEchoReference`. On speaker-coupled routes with echo cancellation enabled,
 `SpeakerEchoCanceller` runs on 10 ms capture frames prior to RNNoise, manual gain
-and `VolumeGate`—combining 0–400 ms coarse delay estimation, a 16 kHz NLMS linear
-adaptive filter interpolated onto full-band 48 kHz capture, and two-band nonlinear
-residual + reverberation tail suppression while preserving near-end speech during
-double-talk. Already-rendered speaker reference blocks survive natural end-of-spurt
-output drains (`OutputRetirement.DRAINED`) and are pruned on explicit flush/mute;
-personal headset/earpiece routes bypass the software canceller, and controllable
+and `VolumeGate`—combining lossless 48 kHz polyphase band decomposition
+(`EchoDspFft`), 0–400 ms waveform+envelope coarse delay estimation, a dual
+Foreground/Shadow 8-partition (80 ms) 16 kHz frequency-domain PBFDAF, and a 20 ms
+sqrt-Hann STFT per-bin harmonic and reverberation suppressor with smooth near-end
+speech hold so loudspeaker echo is silenced without choppy gating or cutting out
+double-talk syllables. Already-rendered speaker reference blocks survive natural
+end-of-spurt output drains (`OutputRetirement.DRAINED`), mirror in-stream silence
+padding, and are pruned on explicit flush/mute; personal headset/earpiece routes bypass the software canceller, and controllable
 platform `AcousticEchoCanceler` is disabled whenever software speaker AEC is active
 so controllable AEC paths are never stacked. Platform AGC/NS remain disabled when
 controllable.
