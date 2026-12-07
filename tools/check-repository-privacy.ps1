@@ -38,18 +38,21 @@ $endpointFiles = [System.Collections.Generic.List[string]]::new()
 foreach ($relativePath in ($repositoryFiles | Sort-Object -Unique)) {
     $fileName = [IO.Path]::GetFileName($relativePath)
     $extension = [IO.Path]::GetExtension($relativePath)
-    if ($sensitiveNames.Contains($fileName) -or $sensitiveExtensions.Contains($extension)) {
-        $sensitiveFiles.Add($relativePath)
-        continue
-    }
-    if (-not $textExtensions.Contains($extension)) {
-        continue
-    }
-
     $absolutePath = Join-Path $repositoryRoot $relativePath
     # ls-files --cached can list a file deleted in the working tree but not yet
     # committed; skip those rather than failing on the missing path.
     if (-not (Test-Path -LiteralPath $absolutePath)) {
+        continue
+    }
+    if ($sensitiveNames.Contains($fileName) -or $sensitiveExtensions.Contains($extension)) {
+        if ($fileName.Equals(".env", [StringComparison]::OrdinalIgnoreCase) -and
+            [string]::IsNullOrWhiteSpace([IO.File]::ReadAllText($absolutePath))) {
+            continue
+        }
+        $sensitiveFiles.Add($relativePath)
+        continue
+    }
+    if (-not $textExtensions.Contains($extension)) {
         continue
     }
     $content = [IO.File]::ReadAllText($absolutePath)

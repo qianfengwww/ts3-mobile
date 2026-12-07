@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: 'Release tag (for example v1.3.1)'
+        description: 'Release tag (for example v1.3.2)'
         required: true
-        default: 'v1.3.1'
+        default: 'v1.3.2'
       prerelease:
         description: 'Mark release as prerelease'
         required: false
@@ -199,17 +199,19 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          prerelease_flag=()
-          if [[ "$IS_PRERELEASE" == "true" ]]; then
-            prerelease_flag+=(--prerelease)
-          fi
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" "$RELEASE_DIR"/* --clobber
+          elif [[ "$IS_PRERELEASE" == "true" ]]; then
+            gh release create "$RELEASE_TAG" \
+              --target "$GITHUB_SHA" \
+              --title "TS3 Mobile $RELEASE_TAG" \
+              --generate-notes \
+              --prerelease \
+              "$RELEASE_DIR"/*
           else
             gh release create "$RELEASE_TAG" \
               --target "$GITHUB_SHA" \
               --title "TS3 Mobile $RELEASE_TAG" \
               --generate-notes \
-              "${prerelease_flag[@]}" \
               "$RELEASE_DIR"/*
           fi

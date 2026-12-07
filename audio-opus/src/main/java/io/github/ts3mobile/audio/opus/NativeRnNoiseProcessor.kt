@@ -34,6 +34,10 @@ internal class NativeRnNoiseProcessor : AutoCloseable {
         const val FRAME_SAMPLES = 480
         const val FALLBACK_HANDLE = -1L
 
+        init {
+            NativeOpusInfo.nativeAvailable
+        }
+
         @JvmStatic
         private external fun nativeCreate(): Long
 

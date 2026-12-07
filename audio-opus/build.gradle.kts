@@ -8,7 +8,9 @@ plugins {
 
 val apmExperimentRoot = providers.gradleProperty("apmExperimentRoot").orNull
 val opusSourceArchive = providers.gradleProperty("opusSourceArchive").orNull
-val bluetoothStandardOutputExperiment = providers.gradleProperty("bluetoothStandardOutputExperiment").orNull?.toBooleanStrict() ?: false
+val bluetoothStandardOutputExperiment = providers.gradleProperty("bluetoothStandardOutputExperiment").orNull?.toBooleanStrict() ?: true
+val dynamicSpeechPlayoutExperiment = providers.gradleProperty("dynamicSpeechPlayoutExperiment").orNull?.toBooleanStrict() ?: false
+val bluetoothMediaRecognitionExperiment = providers.gradleProperty("bluetoothMediaRecognitionExperiment").orNull?.toBooleanStrict() ?: false
 
 val localProperties =
     Properties().apply {
@@ -46,6 +48,8 @@ android {
         minSdk = 26
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         resValue("bool", "bluetooth_standard_output_experiment", bluetoothStandardOutputExperiment.toString())
+        resValue("bool", "dynamic_speech_playout_experiment", "false")
+        resValue("bool", "bluetooth_media_recognition_experiment", "false")
 
         if (hasCmake) {
             externalNativeBuild {
@@ -58,6 +62,13 @@ android {
             }
         }
         if (apmExperimentRoot != null) testInstrumentationRunnerArguments["apmExperiment"] = "true"
+    }
+
+    buildTypes {
+        debug {
+            resValue("bool", "dynamic_speech_playout_experiment", dynamicSpeechPlayoutExperiment.toString())
+            resValue("bool", "bluetooth_media_recognition_experiment", bluetoothMediaRecognitionExperiment.toString())
+        }
     }
 
     if (hasCmake) {
@@ -79,8 +90,12 @@ android {
     }
 }
 
+// Lock the resolved dependency graph of every configuration to the committed
+// gradle.lockfile. The dependencyLocking block only sets policy;
+// resolutionStrategy.activateDependencyLocking() is what attaches the lock
+// state to each configuration. See docs/decisions/0004-take-ownership-of-ts3j-dependency.md.
 dependencyLocking {
-    lockMode.set(LockMode.LENIENT)
+    lockMode.set(LockMode.STRICT)
 }
 
 configurations.all {

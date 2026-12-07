@@ -7,6 +7,7 @@ plugins {
     alias(libs.plugins.ktlint)
 }
 
+val audioComparison = providers.gradleProperty("audioComparison").orNull?.toBooleanStrict() ?: false
 val localProperties =
     Properties().apply {
         val file = rootProject.file("local.properties")
@@ -35,12 +36,15 @@ android {
         applicationId = "io.github.ts3mobile.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 17
-        versionName = "1.3.0"
+        versionCode = 18
+        versionName = "1.3.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
         resValue("bool", "channel_files_probe_enabled", "true")
+        manifestPlaceholders["appLabel"] = "@string/app_name"
+        manifestPlaceholders["inviteScheme"] = "ts3server"
+        buildConfigField("boolean", "AUDIO_COMPARISON", "false")
     }
 
     signingConfigs {
@@ -60,6 +64,13 @@ android {
                 signingConfig = signingConfigs.getByName("debugConfig")
             }
             resValue("bool", "desktop_identity_import_enabled", "true")
+            if (audioComparison) {
+                applicationIdSuffix = ".audioqa"
+                versionNameSuffix = "-audioqa"
+                manifestPlaceholders["appLabel"] = "TS3 Mobile Audio QA"
+                manifestPlaceholders["inviteScheme"] = "ts3server-audioqa"
+                buildConfigField("boolean", "AUDIO_COMPARISON", "true")
+            }
         }
         release {
             val desktopImport = providers.gradleProperty("desktopIdentityImportExperiment").getOrElse("false").toBoolean()
@@ -109,7 +120,7 @@ android {
 // resolutionStrategy.activateDependencyLocking() is what attaches the lock
 // state to each configuration. See docs/decisions/0004-take-ownership-of-ts3j-dependency.md.
 dependencyLocking {
-    lockMode.set(LockMode.LENIENT)
+    lockMode.set(LockMode.STRICT)
 }
 
 configurations.all {

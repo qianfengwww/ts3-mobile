@@ -50,6 +50,10 @@ internal class NativeOpusDecoder : OpusPacketDecoder {
         const val CHANNEL_COUNT = 1
         const val FALLBACK_HANDLE = -1L
 
+        init {
+            NativeOpusInfo.nativeAvailable
+        }
+
         @JvmStatic
         private external fun nativeCreate(
             sampleRate: Int,

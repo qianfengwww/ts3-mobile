@@ -8,7 +8,6 @@ internal class NativeOpusEncoder : AutoCloseable {
         check(handle != 0L) { "Opus encoder is closed" }
         require(pcm.size == FRAME_SAMPLES) { "Expected $FRAME_SAMPLES PCM samples" }
         if (!NativeOpusInfo.nativeAvailable) {
-            // Minimal valid 20ms mono Opus TOC byte (config=15, stereo=0, code=0 -> 0x78) for no-JNI fallback environments.
             return byteArrayOf(0x78, 0x00, 0x00)
         }
         return nativeEncode(handle, pcm)
@@ -37,6 +36,10 @@ internal class NativeOpusEncoder : AutoCloseable {
         const val BITRATE = 64_000
         const val FRAME_SAMPLES = 960
         const val FALLBACK_HANDLE = -1L
+
+        init {
+            NativeOpusInfo.nativeAvailable
+        }
 
         @JvmStatic
         private external fun nativeCreate(
