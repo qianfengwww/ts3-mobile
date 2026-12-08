@@ -16,7 +16,6 @@ import androidx.compose.ui.test.isPopup
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
-import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -66,7 +65,6 @@ class SessionLayoutTest {
         assertTextFits("Chat")
         savePreview("session-unread-badge")
         rule.onNodeWithText("Chat").performClick()
-        rule.onNodeWithTag("chat_new_messages").performClick()
         rule.onNodeWithText("Fixture incoming 109").assertIsDisplayed()
         rule.runOnIdle { assertEquals(0, fixture.chat.value.totalUnread) }
         rule.onNodeWithText("99+").assertDoesNotExist()

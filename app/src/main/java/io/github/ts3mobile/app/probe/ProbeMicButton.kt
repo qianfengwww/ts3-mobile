@@ -15,6 +15,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.core.view.ViewCompat
 import io.github.ts3mobile.app.R
 import io.github.ts3mobile.app.service.MicrophoneMode
+import io.github.ts3mobile.app.ui.theme.floatingPushToTalkColors
 
 internal class ProbeMicButton(
     context: Context,
@@ -77,15 +78,14 @@ internal class ProbeMicButton(
                 recording && status == R.string.ptt_connected_listening -> R.string.ptt_overlay_gate_waiting
                 else -> status
             }
+        val pttColors = if (hold) floatingPushToTalkColors(colors, recording, transmitting) else null
         val fill =
             when {
                 reconnecting -> colors.surfaceContainerLow
                 restoreAction -> colors.secondaryContainer
                 !hold && iconOnly && transmitting -> colors.errorContainer
                 !hold -> colors.surfaceContainerLow
-                transmitting -> colors.error
-                recording -> colors.primary
-                else -> colors.primaryContainer
+                else -> checkNotNull(pttColors).containerColor
             }
         val tint =
             when {
@@ -95,9 +95,7 @@ internal class ProbeMicButton(
                 !hold && transmitting -> colors.error
                 !hold && recording -> colors.primary
                 !hold -> colors.onSurfaceVariant
-                transmitting -> colors.onError
-                recording -> colors.onPrimary
-                else -> colors.onPrimaryContainer
+                else -> checkNotNull(pttColors).contentColor
             }
         isEnabled = !reconnecting && (restoreAction || mode != MicrophoneMode.OFF)
         isClickable = restoreAction
@@ -109,6 +107,7 @@ internal class ProbeMicButton(
             GradientDrawable().apply {
                 cornerRadius = context.probeDp(13).toFloat()
                 setColor(fill.toArgb())
+                pttColors?.borderColor?.let { border -> setStroke(context.probeDp(1), border.toArgb()) }
             }
         contentDescription =
             context.getText(

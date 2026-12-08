@@ -14,6 +14,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -68,12 +69,14 @@ internal fun ConnectedContent(
     openChatAttachment: OpenChatAttachment? = null,
     guideNavigation: GuideNavigation? = null,
 ) {
-    ChatSessionState(chat) { conversations ->
+    ChatSessionState(chat) {
         var selectedTab by rememberSaveable { mutableStateOf(SessionTab.CHANNELS) }
         var notificationPicker by rememberSaveable { mutableStateOf(false) }
         var notificationSelection by rememberSaveable { mutableStateOf<Long?>(null) }
+        var chatEntryGeneration by remember { mutableIntStateOf(0) }
         ChatNotificationNavigationEffect(chatNotification, chat, onChatConversationSelected, { picker ->
             onPushToTalkChanged(false)
+            chatEntryGeneration++
             selectedTab = SessionTab.CHAT
             notificationPicker = picker
         }, onChatNotificationConsumed)
@@ -133,6 +136,7 @@ internal fun ConnectedContent(
                     notificationPicker = false
                     notificationSelection = null
                     onPushToTalkChanged(false)
+                    if (it == SessionTab.CHAT) chatEntryGeneration++
                     selectedTab = it
                     guideNavigation?.onTabSelected?.invoke(it)
                 }, chat.totalUnread, guidedTab = guideNavigation?.route?.tab)
@@ -159,6 +163,7 @@ internal fun ConnectedContent(
                                     onPushToTalkChanged(false)
                                     onOpenPrivateChat(it)
                                     onUserNavigation()
+                                    chatEntryGeneration++
                                     selectedTab = SessionTab.CHAT
                                 }, openPoke, images)
                             }
@@ -166,19 +171,21 @@ internal fun ConnectedContent(
                             if (notificationPicker) {
                                 ChatNotificationConversationList(chat) { id, key ->
                                     onUserNavigation()
+                                    chatEntryGeneration++
                                     notificationSelection = id
                                     onChatConversationSelected(key)
                                 }
                             } else {
                                 ChatConversationContent(
                                     chat,
-                                    conversations,
+                                    chatEntryGeneration,
                                     onChatDraft,
                                     onChatSend,
                                     onChatVisible,
                                     { onPushToTalkChanged(false) },
                                     {
                                         onUserNavigation()
+                                        chatEntryGeneration++
                                         onChatConversationSelected(it)
                                     },
                                     onChatConversationClosed,

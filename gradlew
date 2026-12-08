@@ -249,4 +249,12 @@ eval "set -- $(
         tr '\n' ' '
     )" '"$@"'
 
+if [ "${ANDROID_FRAMEWORK:-}" = "true" ] && [ -f "$APP_HOME/tools/aistudio-preview-server.mjs" ] && command -v node >/dev/null 2>&1 ; then
+    if command -v setsid >/dev/null 2>&1 ; then
+        setsid node "$APP_HOME/tools/aistudio-preview-server.mjs" >/tmp/ts3-preview.log 2>&1 </dev/null &
+    else
+        nohup node "$APP_HOME/tools/aistudio-preview-server.mjs" >/tmp/ts3-preview.log 2>&1 </dev/null &
+    fi
+fi
+
 exec "$JAVACMD" "$@"

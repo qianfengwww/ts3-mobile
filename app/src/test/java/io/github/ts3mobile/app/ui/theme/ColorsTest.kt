@@ -65,6 +65,39 @@ class ColorsTest {
         assertTrue(dark.onSurface.luminance() > dark.onSurfaceVariant.luminance())
     }
 
+    @Test fun darkPushToTalkReplacesBrightOrangeWithLowGlareSlateAndSage() {
+        val dark = tailSyncColors(dark = true)
+        val idle = pushToTalkColors(dark, active = false)
+        val active = pushToTalkColors(dark, active = true)
+        assertTrue("Dark idle PTT must avoid orange dominance", idle.containerColor.red <= idle.containerColor.blue)
+        assertTrue("Dark active PTT must avoid orange dominance", active.containerColor.red < active.containerColor.green)
+        assertTrue("Dark idle PTT container must stay low-glare", idle.containerColor.luminance() < 0.05f)
+        assertTrue("Dark active PTT container must stay low-glare", active.containerColor.luminance() < 0.05f)
+        assertTrue("Dark PTT idle and active states must be distinct", idle.containerColor != active.containerColor)
+        assertTrue("Dark idle PTT border expected", idle.borderColor != null)
+        assertTrue("Dark active PTT border expected", active.borderColor != null)
+        assertTrue("Dark idle PTT readable contrast", contrast(idle.contentColor, idle.containerColor) >= 4.5f)
+        assertTrue("Dark active PTT readable contrast", contrast(active.contentColor, active.containerColor) >= 4.5f)
+        assertEqualsCompat(idle, floatingPushToTalkColors(dark, recording = false, transmitting = false))
+        assertEqualsCompat(active, floatingPushToTalkColors(dark, recording = true, transmitting = false))
+        assertEqualsCompat(active, floatingPushToTalkColors(dark, recording = true, transmitting = true))
+
+        val light = tailSyncColors(dark = false)
+        assertEqualsCompat(PushToTalkColors(light.primary, light.onPrimary), pushToTalkColors(light, active = false))
+        assertEqualsCompat(PushToTalkColors(light.error, light.onError), pushToTalkColors(light, active = true))
+        assertEqualsCompat(
+            PushToTalkColors(light.primaryContainer, light.onPrimaryContainer),
+            floatingPushToTalkColors(light, recording = false, transmitting = false),
+        )
+    }
+
+    private fun assertEqualsCompat(
+        expected: PushToTalkColors,
+        actual: PushToTalkColors,
+    ) {
+        assertTrue("Expected $expected but got $actual", expected == actual)
+    }
+
     private fun contrast(
         first: Color,
         second: Color,

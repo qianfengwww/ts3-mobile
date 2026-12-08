@@ -223,6 +223,7 @@ notes without changing message storage, visibility/read tracking or send outcome
 
 The Compose layer follows TailSync's warm Canvas palette, with a cream light
 default, dark warm-charcoal surfaces paired with low-glare neutral gray typography
+and subdued slate/pine Push-to-Talk button surfaces (avoiding bright orange fills)
 in Night Mode, and restrained 4/6/10 dp geometry.
 The app-owned `ThemePreferenceController` serializes a separate appearance
 DataStore (`ts3_appearance`) and publishes selection/save status, including atomic
@@ -530,14 +531,16 @@ The binder exposes draft, submit and visible-position actions plus a separate
 chat StateFlow. Activity collects this state without putting it in MainViewModel,
 SavedState or the optional archive. Focused ChatPanel/ChatComposer/ChatMessageRow
 components own presentation; explicit SessionTab values preserve exhaustive
-navigation. Only tab choice, numeric conversation IDs and scroll metadata use saveable UI state.
-`ChatSessionState` owns the saveable providers outside the conditional main tabs.
-An opaque random `ChatState.sessionToken` namespaces each manual session across
-service instances; reconnect retains it. Conversation views restore a numeric
-message-sequence anchor and offset, so hidden retention eviction cannot silently
-restore an unrelated index. Hidden chat stays uncomposed and does not mark read.
-See [ADR-0022](docs/decisions/0022-session-scoped-chat-navigation.md).
-Closed conversation scroll buckets are removed, including after state recreation. See
+navigation. Only tab choice and session-scoped notification picker state use saveable UI state.
+`ChatSessionState` owns the saveable provider outside the conditional main tabs,
+namespaced by an opaque random `ChatState.sessionToken` across service instances;
+reconnect retains it while a new manual session resets navigation. Every entry into
+live `Chat` (or switching conversations) and into a saved conversation in
+`ChatHistoryBrowser` opens directly at the latest message rather than restoring a
+prior scroll offset; scrolling up within an open conversation still pauses follow-tail
+until the user jumps to the latest message or re-enters the conversation. Hidden chat
+stays uncomposed and does not mark read.
+See [ADR-0022](docs/decisions/0022-session-scoped-chat-navigation.md). See
 [ADR-0013](docs/decisions/0013-bounded-channel-text-chat.md) for deadline, privacy
 and decomposition boundaries and [ADR-0014](docs/decisions/0014-session-owned-private-conversations.md)
 for identity mapping and conversation limits.

@@ -19,21 +19,21 @@ import org.junit.Test
 class ChatNavigationStateTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
 
-    @Test fun channelHistoryAndOffsetSurviveBothMainTabs() {
+    @Test fun reenteringChatFromEitherMainTabStartsAtLatestMessage() {
         val fixture = history()
         rule.setContent { fixture.Render() }
         rule.onNodeWithText("Chat").performClick()
+        rule.onNodeWithText(message(29)).assertIsDisplayed()
         scrollToHistory()
-        val before = messageTop()
         listOf("Channels", "Users").forEach { tab ->
             rule.onNodeWithText(tab).performClick()
             rule.onNodeWithText("Chat").performClick()
-            rule.onNodeWithText(message(5)).assertIsDisplayed()
-            assertEquals(before, messageTop(), 2f)
+            rule.onNodeWithText(message(29)).assertIsDisplayed()
+            scrollToHistory()
         }
     }
 
-    @Test fun hiddenAppendDoesNotMoveHistoryOrReadTheNewMessage() {
+    @Test fun hiddenAppendStaysUnreadWhileHiddenAndOpensAtLatestMessageOnReentry() {
         val fixture = history()
         rule.setContent { fixture.Render() }
         rule.onNodeWithText("Chat").performClick()
@@ -41,16 +41,16 @@ class ChatNavigationStateTest {
         rule.onNodeWithText("Channels").performClick()
         val readThrough = fixture.chat.value.readThrough
         rule.runOnIdle { fixture.receiveText("New while hidden") }
-        rule.runOnIdle { assertEquals(readThrough, fixture.chat.value.readThrough) }
+        rule.runOnIdle {
+            assertEquals(readThrough, fixture.chat.value.readThrough)
+            assertTrue(fixture.chat.value.unread > 0)
+        }
         rule.onNodeWithText("Chat").performClick()
-        rule.onNodeWithText(message(5)).assertIsDisplayed()
-        rule.runOnIdle { assertTrue(fixture.chat.value.unread > 0) }
-        rule.onNodeWithTag("chat_new_messages").performClick()
         rule.onNodeWithText("New while hidden").assertIsDisplayed()
         rule.runOnIdle { assertEquals(0, fixture.chat.value.unread) }
     }
 
-    @Test fun privateHistorySurvivesMainTabAndSavedStateRestore() {
+    @Test fun privateConversationReentryAndSavedStateOpenAtLatestMessage() {
         val fixture = UiFixture(connected = true)
         repeat(30) { fixture.receivePrivate(message(it)) }
         fixture.chatStore.openPrivate(2)
@@ -59,12 +59,13 @@ class ChatNavigationStateTest {
         val restoration = StateRestorationTester(rule)
         restoration.setContent { fixture.Render() }
         rule.onNodeWithText("Chat").performClick()
+        rule.onNodeWithText(message(29)).assertIsDisplayed()
         rule.onNodeWithTag("chat_messages").performScrollToIndex(5)
         rule.onNodeWithText("Users").performClick()
         rule.onNodeWithText("Chat").performClick()
-        rule.onNodeWithText(message(5)).assertIsDisplayed()
+        rule.onNodeWithText(message(29)).assertIsDisplayed()
         restoration.emulateSavedInstanceStateRestore()
-        rule.onNodeWithText(message(5)).assertIsDisplayed()
+        rule.onNodeWithText(message(29)).assertIsDisplayed()
     }
 
     @Test fun reconnectKeepsHistoryButANewManualSessionClearsNavigation() {
@@ -86,20 +87,19 @@ class ChatNavigationStateTest {
         rule.onNodeWithTag("chat_messages").assertDoesNotExist()
     }
 
-    @Test fun savedStateWhileOnChannelsKeepsTheHiddenChatAnchor() {
+    @Test fun savedStateWhileOnChannelsReopensChatAtLatestMessage() {
         val fixture = history()
         val restoration = StateRestorationTester(rule)
         restoration.setContent { fixture.Render() }
         rule.onNodeWithText("Chat").performClick()
         scrollToHistory()
-        val before = messageTop()
         rule.onNodeWithText("Channels").performClick()
         restoration.emulateSavedInstanceStateRestore()
         rule.onNodeWithText("Chat").performClick()
-        assertEquals(before, messageTop(), 2f)
+        rule.onNodeWithText(message(29)).assertIsDisplayed()
     }
 
-    @Test fun hiddenEvictionKeepsARetainedMessageInsteadOfItsOldIndex() {
+    @Test fun hiddenAppendWithEvictionOpensAtLatestRetainedMessage() {
         val fixture = history()
         rule.setContent { fixture.Render() }
         rule.onNodeWithText("Chat").performClick()
@@ -108,10 +108,10 @@ class ChatNavigationStateTest {
         rule.onNodeWithText("Channels").performClick()
         rule.runOnIdle { repeat(480) { fixture.receiveText("Later $it") } }
         rule.onNodeWithText("Chat").performClick()
-        rule.onNodeWithText(message(20)).assertIsDisplayed()
+        rule.onNodeWithText("Later 479").assertIsDisplayed()
     }
 
-    @Test fun evictedAnchorFallsForwardToTheFirstRetainedMessage() {
+    @Test fun fullEvictionWhileHiddenStillOpensAtLatestMessage() {
         val fixture = history()
         rule.setContent { fixture.Render() }
         rule.onNodeWithText("Chat").performClick()
@@ -119,8 +119,8 @@ class ChatNavigationStateTest {
         rule.onNodeWithText("Channels").performClick()
         rule.runOnIdle { repeat(500) { fixture.receiveText("Replacement $it") } }
         rule.onNodeWithText("Chat").performClick()
-        rule.onNodeWithText("Replacement 0").assertIsDisplayed()
-        rule.runOnIdle { assertTrue(fixture.chat.value.unread > 0) }
+        rule.onNodeWithText("Replacement 499").assertIsDisplayed()
+        rule.runOnIdle { assertEquals(0, fixture.chat.value.unread) }
     }
 
     @Test fun replacementServiceWithTheSameScopeCannotRestoreOldNavigation() {
@@ -146,8 +146,6 @@ class ChatNavigationStateTest {
         rule.onNodeWithTag("chat_messages").performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 17f) }
         rule.onNodeWithText(message(5)).assertIsDisplayed()
     }
-
-    private fun messageTop(): Float = rule.onNodeWithText(message(5)).fetchSemanticsNode().boundsInRoot.top
 
     private fun message(index: Int): String = "History $index\nSecond line"
 }

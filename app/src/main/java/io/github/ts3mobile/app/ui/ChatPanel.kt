@@ -15,9 +15,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
@@ -42,20 +42,23 @@ internal fun ChatPanel(
     attachments: ChatAttachmentActions? = null,
 ) {
     val scope = rememberCoroutineScope()
-    var followTail by rememberSaveable {
-        mutableStateOf(state.unread == 0 && list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset == 0)
+    var followTail by remember(list) { mutableStateOf(true) }
+    var lastHandledSequence by remember(list) {
+        mutableStateOf(state.messages.lastOrNull()?.sequence)
     }
-    var lastHandledSequence by rememberSaveable { mutableStateOf<Long?>(null) }
     val currentState by rememberUpdatedState(state)
     val currentVisible by rememberUpdatedState(onVisible)
     LaunchedEffect(list) {
+        if (currentState.messages.isNotEmpty()) {
+            list.scrollToChatEnd(currentState.messages.lastIndex)
+        }
         var previousPosition = list.firstVisibleItemIndex to -list.firstVisibleItemScrollOffset
         snapshotFlow {
             val layout = list.layoutInfo
             val first = layout.visibleItemsInfo.firstOrNull()
             val last = layout.visibleItemsInfo.lastOrNull()
-            // canScrollForward is initially false while a restored list is
-            // awaiting measurement. Only measured geometry can prove the end.
+            // canScrollForward is initially false while a list is awaiting
+            // measurement. Only measured geometry can prove the end.
             val atEnd =
                 last != null && last.index == currentState.messages.lastIndex &&
                     last.offset + last.size <= layout.viewportEndOffset
@@ -109,7 +112,7 @@ internal fun ChatPanel(
     }
 }
 
-private suspend fun LazyListState.scrollToChatEnd(lastIndex: Int) {
+internal suspend fun LazyListState.scrollToChatEnd(lastIndex: Int) {
     scrollToItem(lastIndex)
     // Also reveal the end of a last message taller than the available viewport.
     layoutInfo.visibleItemsInfo.lastOrNull()?.let { scrollBy(it.size.toFloat()) }

@@ -1,8 +1,57 @@
 package io.github.ts3mobile.app.ui.theme
 
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+
+internal data class PushToTalkColors(
+    val containerColor: Color,
+    val contentColor: Color,
+    val borderColor: Color? = null,
+)
+
+internal fun pushToTalkColors(
+    colorScheme: ColorScheme,
+    active: Boolean,
+): PushToTalkColors =
+    if (colorScheme.background.luminance() < 0.5f) {
+        if (active) DarkPushToTalkActive else DarkPushToTalkIdle
+    } else if (active) {
+        PushToTalkColors(colorScheme.error, colorScheme.onError)
+    } else {
+        PushToTalkColors(colorScheme.primary, colorScheme.onPrimary)
+    }
+
+internal fun floatingPushToTalkColors(
+    colorScheme: ColorScheme,
+    recording: Boolean,
+    transmitting: Boolean,
+): PushToTalkColors =
+    if (colorScheme.background.luminance() < 0.5f) {
+        if (transmitting || recording) DarkPushToTalkActive else DarkPushToTalkIdle
+    } else {
+        when {
+            transmitting -> PushToTalkColors(colorScheme.error, colorScheme.onError)
+            recording -> PushToTalkColors(colorScheme.primary, colorScheme.onPrimary)
+            else -> PushToTalkColors(colorScheme.primaryContainer, colorScheme.onPrimaryContainer)
+        }
+    }
+
+private val DarkPushToTalkIdle =
+    PushToTalkColors(
+        containerColor = Color(0xFF262D34),
+        contentColor = Color(0xFFB8C0C8),
+        borderColor = Color(0xFF39444F),
+    )
+
+private val DarkPushToTalkActive =
+    PushToTalkColors(
+        containerColor = Color(0xFF213D32),
+        contentColor = Color(0xFFB6D0C4),
+        borderColor = Color(0xFF356150),
+    )
 
 // Warm paper and terracotta, following TailSync's Canvas palette. No dynamic colors.
 internal fun tailSyncColors(dark: Boolean) = if (dark) DarkColors else LightColors

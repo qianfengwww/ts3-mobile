@@ -1,0 +1,8 @@
+{
+  "name": "TS3 Mobile",
+  "description": "Native Android TeamSpeak 3 voice client built with Jetpack Compose, Opus/RNNoise JNI audio pipeline, and adaptive speaker echo cancellation.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

@@ -193,22 +193,22 @@ class PrivateChatPanelTest {
         rule.onNodeWithText("channel memory").assertIsDisplayed()
     }
 
-    @Test fun historyPositionSurvivesConversationSwitchAndStateRestoration() {
+    @Test fun switchingConversationsReopensAtLatestMessageWhileInPlaceHistoryKeepsUnread() {
         val fixture = UiFixture(connected = true)
         repeat(30) { fixture.receivePrivate("Private history $it\nSecond line") }
         fixture.chatStore.openPrivate(2)
         fixture.chatStore.markVisibleThrough(Long.MAX_VALUE)
         fixture.refreshChat()
         val privateId = fixture.chat.value.active.id
-        val restoration = StateRestorationTester(rule)
-        restoration.setContent { fixture.Render() }
+        rule.setContent { fixture.Render() }
         rule.onNodeWithText("Chat").performClick()
+        rule.onNodeWithText("Private history 29\nSecond line").assertIsDisplayed()
         rule.onNodeWithTag("chat_messages").performScrollToIndex(0)
         rule.onNodeWithText("Private history 0\nSecond line").assertIsDisplayed()
         select(0)
         select(privateId)
-        rule.onNodeWithText("Private history 0\nSecond line").assertIsDisplayed()
-        restoration.emulateSavedInstanceStateRestore()
+        rule.onNodeWithText("Private history 29\nSecond line").assertIsDisplayed()
+        rule.onNodeWithTag("chat_messages").performScrollToIndex(0)
         rule.onNodeWithText("Private history 0\nSecond line").assertIsDisplayed()
         rule.runOnIdle { fixture.receivePrivate("new while reading history") }
         rule.onNodeWithText("Private history 0\nSecond line").assertIsDisplayed()

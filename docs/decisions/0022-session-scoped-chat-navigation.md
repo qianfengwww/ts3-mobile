@@ -14,11 +14,10 @@ instances that reuse the same numeric scope. Reconnect preserves it; clear or a
 new manual connection retires it. Only numeric message sequence/offset and UI
 metadata enter saved state, never bodies, drafts, UID or nicknames.
 
-Restore scroll from a message sequence anchor rather than only an index, since
-bounded retention can evict earlier messages while Chat is not composed. A
-missing anchor falls forward to a retained message, or back to the last retained
-message when no later one exists. Hidden Chat stays uncomposed and cannot mark
-messages visible. Keep existing follow-tail behavior and service-owned selection.
+Update (2026-12-08): Per user UX preference, entering `Chat` or switching into a
+conversation now always opens directly at the latest message instead of restoring
+the prior visit's scroll anchor; `ChatSessionState` retains `sessionToken`-scoped
+tab ownership while hidden `Chat` remains uncomposed and unread-preserving.
 
 ChatStore already exceeds 300 lines; add only token generation and a defaulted
 trailing ChatState field. Put UI state ownership in its own small component;

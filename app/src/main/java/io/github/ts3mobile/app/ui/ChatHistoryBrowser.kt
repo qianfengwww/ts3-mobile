@@ -10,8 +10,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -65,6 +67,7 @@ internal fun ChatHistoryBrowser(
     var refresh by remember { mutableIntStateOf(0) }
     var result by remember(history, identity, status.generation, refresh) { mutableStateOf<HistoryRead>(HistoryRead.Loading) }
     var selected by remember(history, identity) { mutableStateOf<ChatHistoryConversation?>(null) }
+    var conversationEntryGeneration by remember { mutableIntStateOf(0) }
     var deleting by remember(history, identity, status.generation) { mutableStateOf<ChatHistoryConversation?>(null) }
     LaunchedEffect(history, identity, status.generation, status.busy, refresh) {
         if (!status.busy && !identity.changing) {
@@ -89,12 +92,28 @@ internal fun ChatHistoryBrowser(
         ) {
             val records = (result as? HistoryRead.Ready)?.records.orEmpty()
             val grouped = remember(records) { records.asReversed().groupBy { it.conversation } }
+            val target = selected
+            val directoryListState = rememberLazyListState()
+            val targetMessages = target?.let { grouped[it].orEmpty() }.orEmpty()
+            val conversationListState =
+                remember(target, conversationEntryGeneration) {
+                    LazyListState(
+                        firstVisibleItemIndex = latestHistoryBrowserItemIndex(targetMessages.size, status.failed),
+                    )
+                }
+            LaunchedEffect(target, conversationEntryGeneration, targetMessages.size, status.failed) {
+                if (target != null && targetMessages.isNotEmpty()) {
+                    conversationListState.scrollToChatEnd(
+                        latestHistoryBrowserItemIndex(targetMessages.size, status.failed),
+                    )
+                }
+            }
             LazyColumn(
                 Modifier.widthIn(max = 620.dp).fillMaxSize(),
+                state = if (target != null) conversationListState else directoryListState,
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                val target = selected
                 if (status.failed) item { FeatureNotice(UiIcon.Info, stringResource(R.string.chat_history_failed), error = true) }
                 when (val read = result) {
                     HistoryRead.Loading -> item { FeatureNotice(UiIcon.Refresh, stringResource(R.string.chat_history_loading)) }
@@ -143,7 +162,10 @@ internal fun ChatHistoryBrowser(
                                         FeatureListRow(
                                             conversationIcon(conversation.room),
                                             conversationLabel(conversation, messages),
-                                            { selected = conversation },
+                                            {
+                                                conversationEntryGeneration++
+                                                selected = conversation
+                                            },
                                             detail = conversationServer(conversation),
                                         )
                                     }

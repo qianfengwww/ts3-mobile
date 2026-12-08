@@ -1,5 +1,6 @@
 package io.github.ts3mobile.app.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
@@ -35,6 +36,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.ts3mobile.app.R
 import io.github.ts3mobile.app.service.MicrophoneMode
+import io.github.ts3mobile.app.ui.theme.pushToTalkColors
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -127,6 +129,7 @@ internal fun PushToTalkButton(
     var pressed by remember { mutableStateOf(false) }
     val currentPushToTalkChanged by rememberUpdatedState(onPushToTalkChanged)
     val active = pressed || isTransmitting
+    val pttColors = pushToTalkColors(MaterialTheme.colorScheme, active)
     val talkDescription =
         stringResource(if (active) R.string.microphone_talking else R.string.microphone_push_to_talk)
 
@@ -157,18 +160,9 @@ internal fun PushToTalkButton(
                     }
                 },
         shape = MaterialTheme.shapes.small,
-        color =
-            if (active) {
-                MaterialTheme.colorScheme.error
-            } else {
-                MaterialTheme.colorScheme.primary
-            },
-        contentColor =
-            if (active) {
-                MaterialTheme.colorScheme.onError
-            } else {
-                MaterialTheme.colorScheme.onPrimary
-            },
+        color = pttColors.containerColor,
+        contentColor = pttColors.contentColor,
+        border = pttColors.borderColor?.let { BorderStroke(1.dp, it) },
         shadowElevation = 0.dp,
     ) {
         Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
