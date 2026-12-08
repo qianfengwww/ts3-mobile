@@ -75,3 +75,11 @@ preference migration is needed. This replaces the routing and focus policy in [A
   checks live SCO input on every positive read, and defers call-route release until output
   retirement finishes. The Bluetooth media `VOICE_RECOGNITION` capture experiment remains
   disabled in release builds.
+- An opt-in, persisted **System call mode** (`MicrophoneSettings.communicationMode`, default `false`)
+  is exposed in Settings and Microphone Settings for loudspeaker users who prefer Android's
+  native VoIP call path (`MODE_IN_COMMUNICATION`, `USAGE_VOICE_COMMUNICATION`, speakerphone
+  communication device routing, and HAL/hardware `AcousticEchoCanceler`) over preserving
+  background media audio quality. It activates only during started voice sessions on
+  non-Bluetooth routes (keeping Bluetooth media on `MODE_NORMAL` + `USAGE_MEDIA` with full
+  safety-mute protection), bypasses software `SpeakerEchoCanceller` so hardware and software AEC
+  are never stacked, and restores `MODE_NORMAL` immediately on stop or disconnect.

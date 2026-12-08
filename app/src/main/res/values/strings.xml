@@ -406,6 +406,8 @@
     <string name="microphone_echo_disabled">Device echo cancellation is disabled.</string>
     <string name="microphone_echo_unavailable">This device does not expose echo cancellation for this session.</string>
     <string name="microphone_echo_failed">The device could not apply echo cancellation. Capture can continue; try headphones.</string>
+    <string name="system_call_mode_title">System call mode (strong speaker echo cancellation)</string>
+    <string name="system_call_mode_summary">Route voice through Android call audio and hardware echo cancellation (like mobile VoIP calls) for much stronger loudspeaker echo suppression, using call volume at the expense of background media audio quality.</string>
     <string name="microphone_gate_threshold">Volume gate threshold</string>
     <string name="microphone_gate_value">Volume gate threshold: %1$d dBFS</string>
     <string name="microphone_mode_gate">Gate</string>

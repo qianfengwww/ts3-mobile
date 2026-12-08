@@ -51,6 +51,23 @@ class MicrophoneSettingsTest {
         }
     }
 
+    @Test fun systemCallModeToggleUpdatesSettingFromOverviewAndMicrophonePageWithoutCapture() {
+        val fixture = UiFixture(connected = true)
+        rule.setContent { fixture.Render() }
+        rule.openAppSettings()
+        rule.onNodeWithText("System call mode (strong speaker echo cancellation)").performScrollTo().performClick()
+        rule.runOnIdle {
+            assertTrue(fixture.state.value.microphoneSettings.communicationMode)
+            assertFalse(fixture.state.value.isCapturing)
+        }
+        rule.onNodeWithText("Microphone settings").performScrollTo().performClick()
+        rule.onNodeWithText("System call mode (strong speaker echo cancellation)").performScrollTo().performClick()
+        rule.runOnIdle {
+            assertFalse(fixture.state.value.microphoneSettings.communicationMode)
+            assertFalse(fixture.state.value.isCapturing)
+        }
+    }
+
     @Test fun gateModeShowsListeningThenSendingAndChatKeepsStopAction() {
         val fixture = UiFixture(connected = true)
         rule.setContent { fixture.Render(fontScale = 1.8f) }

@@ -133,6 +133,12 @@ internal fun MicrophoneSettingsScreen(
                             },
                         ),
                 )
+                SettingsToggleRow(
+                    stringResource(R.string.system_call_mode_title),
+                    settings.communicationMode,
+                    { onChange(MicrophonePreferenceField.COMMUNICATION_MODE, settings.copy(communicationMode = it)) },
+                    detail = stringResource(R.string.system_call_mode_summary),
+                )
             }
             Column(Modifier.padding(horizontal = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (!preferenceFailed) MicrophonePreferenceControls(preferenceStatus, onRetry, onReset)

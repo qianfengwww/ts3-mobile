@@ -57,6 +57,8 @@ class OpusAudioPlayer internal constructor(
     private val dynamicSpeechPlayoutExperiment = context.resources.getBoolean(R.bool.dynamic_speech_playout_experiment)
 
     @Volatile private var routeSwitching = false
+
+    @Volatile private var systemCallOutput = false
     private val lifecycleLock = Any()
     private var closed = false
     private val admission = PlaybackAdmission()
@@ -197,14 +199,19 @@ class OpusAudioPlayer internal constructor(
                 val guardChanged = routeGuard.select(routing.selectedRouteId, requireBluetooth, routing.selectedRoute.bluetoothCall)
                 if (requireBluetooth && routing.switching && !routeSwitching) routeGuard.beginBluetoothAttempt()
                 if (preferredDevice?.id == device?.id && selectedRouteId == routing.selectedRouteId &&
-                    !guardChanged && routeSwitching == routing.switching
+                    !guardChanged && routeSwitching == routing.switching && systemCallOutput == routing.systemCall
                 ) {
                     return
                 }
                 preferredDevice = device
                 selectedRouteId = routing.selectedRouteId
                 routeSwitching = routing.switching
-                (reference as? SpeakerEchoReference.Sink)?.owner?.updateSelectedOutputRoute(routing.selectedRoute.kind, routing.switching)
+                systemCallOutput = routing.systemCall
+                (reference as? SpeakerEchoReference.Sink)?.owner?.updateSelectedOutputRoute(
+                    routing.selectedRoute.kind,
+                    routing.switching,
+                    routing.systemCall,
+                )
                 admission.invalidateAll()
                 control?.invalidate()
             }
@@ -352,8 +359,13 @@ class OpusAudioPlayer internal constructor(
                 {
                     outputFactory?.invoke()
                         ?: AndroidPlaybackOutput(
-                            preferredDevice, ::onOutputRouteChanged, routeGuard, ::onUnsafeOutputRoute, inputQueue.budget.stats,
+                            preferredDevice,
+                            ::onOutputRouteChanged,
+                            routeGuard,
+                            ::onUnsafeOutputRoute,
+                            inputQueue.budget.stats,
                             standardBluetoothExperiment = useStandardBluetooth,
+                            voiceCommunication = routeGuard.expectsBluetoothCall() || systemCallOutput,
                         )
                 },
                 reference = reference,

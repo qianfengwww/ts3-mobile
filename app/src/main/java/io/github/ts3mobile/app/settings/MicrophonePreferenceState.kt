@@ -7,6 +7,7 @@ enum class MicrophonePreferenceField {
     NOISE_SUPPRESSION,
     ECHO_CANCELLATION,
     GATE_THRESHOLD,
+    COMMUNICATION_MODE,
     ;
 
     fun applyTo(
@@ -18,6 +19,7 @@ enum class MicrophonePreferenceField {
             NOISE_SUPPRESSION -> current.copy(noiseSuppression = requested.noiseSuppression)
             ECHO_CANCELLATION -> current.copy(echoCancellation = requested.echoCancellation)
             GATE_THRESHOLD -> current.copy(gateThresholdDb = requested.gateThresholdDb)
+            COMMUNICATION_MODE -> current.copy(communicationMode = requested.communicationMode)
         }
 }
 

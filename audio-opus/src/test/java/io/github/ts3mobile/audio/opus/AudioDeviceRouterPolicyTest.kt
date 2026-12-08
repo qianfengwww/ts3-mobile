@@ -394,6 +394,48 @@ class AudioDeviceRouterPolicyTest {
         assertTrue(AudioRouteDevices.isSelectableMediaOutput(AudioDeviceInfo.TYPE_HDMI))
     }
 
+    @Test fun systemCallModeStaysDormantOfflineActivatesOnNonBluetoothRoutesAndPreservesBluetoothMediaSafety() {
+        val wired = AudioRouteOption(9, AudioRouteKind.WIRED)
+        val platform = Platform(listOf(speaker))
+        AudioDeviceRouter(platform) {}.use { router ->
+            router.watchDevices()
+            router.setSystemCallMode(true)
+            assertFalse(router.state.systemCall)
+            assertFalse(platform.systemCallActive)
+
+            router.start()
+            assertTrue(router.state.systemCall)
+            assertTrue(platform.systemCallActive)
+            assertEquals(listOf(AudioRouteKind.SYSTEM to SYSTEM_AUDIO_ROUTE_ID), platform.systemCallRequests)
+
+            platform.change(listOf(speaker, wired))
+            assertTrue(router.state.systemCall)
+            assertEquals(2, platform.systemCallRequests.size)
+
+            platform.change(listOf(speaker, bluetooth))
+            assertEquals(bluetooth.id, router.state.selectedRouteId)
+            assertFalse(router.state.systemCall)
+            assertFalse(platform.systemCallActive)
+
+            router.selectRoute(speaker.id)
+            assertTrue(router.state.systemCall)
+            assertTrue(platform.systemCallActive)
+            assertEquals(AudioRouteKind.SPEAKER to speaker.id, platform.systemCallRequests.last())
+
+            router.setSystemCallMode(false)
+            assertFalse(router.state.systemCall)
+            assertFalse(platform.systemCallActive)
+
+            router.setSystemCallMode(true)
+            assertTrue(router.state.systemCall)
+            assertTrue(platform.systemCallActive)
+
+            router.stop()
+            assertFalse(router.state.systemCall)
+            assertFalse(platform.systemCallActive)
+        }
+    }
+
     private class Platform(var available: List<AudioRouteOption>) : AudioRoutePlatform {
         var inputs = emptyList<AudioInputOption>()
         var changed: () -> Unit = {}
@@ -402,9 +444,11 @@ class AudioDeviceRouterPolicyTest {
         var accept = true
         var failure: RuntimeException? = null
         var callActive = false
+        var systemCallActive = false
         val selections = mutableListOf<Int>()
         val selectedInputs = mutableListOf<Int>()
         val callRequests = mutableListOf<Int>()
+        val systemCallRequests = mutableListOf<Pair<AudioRouteKind, Int>>()
 
         override fun routes() = listOf(AudioRoutingState.SystemRoute) + available
 
@@ -431,12 +475,24 @@ class AudioDeviceRouterPolicyTest {
 
         override fun selectBluetoothCall(routeId: Int): Boolean {
             callActive = true
+            systemCallActive = false
             callRequests += routeId
+            return accept
+        }
+
+        override fun selectSystemCall(
+            kind: AudioRouteKind,
+            routeId: Int,
+        ): Boolean {
+            callActive = false
+            systemCallActive = accept
+            systemCallRequests += kind to routeId
             return accept
         }
 
         override fun clearBluetoothCall() {
             callActive = false
+            systemCallActive = false
         }
 
         override fun preferredInput(routeId: Int): AudioDeviceInfo? = null

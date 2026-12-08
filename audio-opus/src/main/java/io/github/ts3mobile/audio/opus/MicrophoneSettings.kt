@@ -6,6 +6,7 @@ data class MicrophoneSettings(
     val noiseSuppression: Boolean = true,
     val echoCancellation: Boolean = true,
     val gateThresholdDb: Int = -40,
+    val communicationMode: Boolean = false,
 ) {
     init {
         require(volumePercent in 0..200)

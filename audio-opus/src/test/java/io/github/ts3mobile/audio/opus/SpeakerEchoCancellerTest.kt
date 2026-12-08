@@ -380,6 +380,22 @@ class SpeakerEchoCancellerTest {
             nowNanos = 30_000_000L,
         )
         assertArrayEquals(original, disabledCopy)
+
+        reference.updateSelectedOutputRoute(AudioRouteKind.SPEAKER, switching = false, systemCall = true)
+        assertTrue(reference.isSystemCallActive)
+        assertFalse(reference.isEchoCoupledRoute(ActualAudioDevice.BUILTIN_MIC))
+        val systemCallCopy = original.copyOf()
+        canceller.processInPlace(
+            systemCallCopy,
+            echoCancellationEnabled = true,
+            inputDevice = ActualAudioDevice.BUILTIN_MIC,
+            nowNanos = 40_000_000L,
+        )
+        assertArrayEquals(original, systemCallCopy)
+
+        reference.updateSelectedOutputRoute(AudioRouteKind.SPEAKER, switching = false, systemCall = false)
+        assertFalse(reference.isSystemCallActive)
+        assertTrue(reference.isEchoCoupledRoute(ActualAudioDevice.BUILTIN_MIC))
     }
 
     private fun submit20ms(

@@ -192,7 +192,8 @@ adapter delegates to ts3j; JVM facade tests use a fake port to exercise session
 replacement, stale event delivery and connection-status ordering without UDP.
 
 `OpusAudioPlayer` plays incoming speech on the media stream by default without acquiring audio focus.
-`AudioDeviceRouter` observes available media outputs and physical inputs separately without setting Android's audio mode or communication route in media mode.
+`AudioDeviceRouter` observes available media outputs and physical inputs separately without setting Android's audio mode or communication route in default media mode.
+For mobile loudspeaker users who prioritize VoIP-style hardware echo cancellation over background media audio quality, a persisted opt-in **System call mode** (`MicrophoneSettings.communicationMode`, default `false`) engages Android's `AudioManager.MODE_IN_COMMUNICATION`, `AudioAttributes.USAGE_VOICE_COMMUNICATION`, communication speakerphone/earpiece selection, and platform/HAL `AcousticEchoCanceler` during active voice sessions on non-Bluetooth routes while bypassing software `SpeakerEchoCanceller`; disconnecting or stopping always restores `MODE_NORMAL`, and Bluetooth media routes stay on `MODE_NORMAL` + `USAGE_MEDIA` so A2DP/LE Audio stereo output and `BluetoothPlaybackGuard` safety mutes remain intact.
 `AudioDeviceSettingsScreen` exposes temporary, non-persisted microphone and playback choices (labeling built-in microphone positions when known and numbering duplicate names without raw addresses), including independent LE Audio input/output preferences on `AudioRecord`/`AudioTrack`.
 When Android exposes a classic Bluetooth communication device, `BluetoothCallRoute` backs an explicit, non-persisted **Bluetooth call (use headset microphone)** output option that is never auto-selected; selecting it enables SCO playback and paired headset capture, and leaving the route, disconnecting, or hitting output failure releases the call request.
 `BluetoothPlaybackGuard` checks the actual `AudioTrack` route across output lifetimes (and waits for SCO confirmation when Bluetooth call is selected). While a
@@ -599,9 +600,9 @@ sqrt-Hann STFT per-bin harmonic and reverberation suppressor with smooth near-en
 speech hold so loudspeaker echo is silenced without choppy gating or cutting out
 double-talk syllables. Already-rendered speaker reference blocks survive natural
 end-of-spurt output drains (`OutputRetirement.DRAINED`), mirror in-stream silence
-padding, and are pruned on explicit flush/mute; personal headset/earpiece routes bypass the software canceller, and controllable
-platform `AcousticEchoCanceler` is disabled whenever software speaker AEC is active
-so controllable AEC paths are never stacked. Platform AGC/NS remain disabled when
+padding, and are pruned on explicit flush/mute; personal headset/earpiece routes and opt-in System call mode (`MODE_IN_COMMUNICATION`) bypass the software canceller, and controllable
+platform `AcousticEchoCanceler` is disabled whenever software speaker AEC is active (and re-enabled in System call mode)
+so controllable AEC paths are never stacked. Toggling System call mode during active capture recycles `AudioRecord` so vendor HALs bind the capture session to the updated `AudioManager` mode immediately. Platform AGC/NS remain disabled when
 controllable.
 
 ## Staged audio quality upgrade

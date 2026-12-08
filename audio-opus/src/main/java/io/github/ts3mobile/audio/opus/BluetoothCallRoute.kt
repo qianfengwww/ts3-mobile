@@ -13,12 +13,22 @@ internal interface BluetoothCallPlatform {
     var scoOn: Boolean
     val scoState: Int?
     val communicationDeviceId: Int?
+    var speakerphoneOn: Boolean
+        get() = false
+        set(_) {}
+    val hasWiredOrUsbOutput: Boolean
+        get() = false
 
     fun startSco()
 
     fun stopSco()
 
     fun selectCommunicationDevice(routeId: Int): Boolean
+
+    fun selectSystemCommunicationDevice(
+        kind: AudioRouteKind,
+        routeId: Int,
+    ): Boolean = true
 
     fun clearCommunicationDevice()
 }
@@ -34,6 +44,7 @@ internal class BluetoothCallRoute(
     }
 
     private var requestedRoute: Int? = null
+    private var systemCallActive = false
     private var requestedAt = 0L
     private var observedLegacyState: Int? = null
 
@@ -60,9 +71,17 @@ internal class BluetoothCallRoute(
             val mode = platform.mode
             if (mode != AudioManager.MODE_NORMAL && mode != AudioManager.MODE_IN_COMMUNICATION) return@synchronized false
             // Android 8 counts startSco calls against the same AudioManager callback.
-            if (platform.sdkInt < Build.VERSION_CODES.S) ownership.current?.clear()
+            if (platform.sdkInt < Build.VERSION_CODES.S) {
+                val previous = ownership.current
+                if (previous !== null && previous !== this) {
+                    previous.clear()
+                } else if (systemCallActive) {
+                    platform.speakerphoneOn = false
+                }
+            }
             ownership.current = this
             requestedRoute = routeId
+            systemCallActive = false
             requestedAt = clockMs()
             observedLegacyState = null
             platform.mode = AudioManager.MODE_IN_COMMUNICATION
@@ -72,17 +91,58 @@ internal class BluetoothCallRoute(
             true
         }
 
-    fun clear() =
+    fun selectSystemCall(
+        kind: AudioRouteKind,
+        routeId: Int,
+    ): Boolean =
         synchronized(ownership) {
-            if (ownership.current !== this) return@synchronized
-            try {
-                if (platform.sdkInt >= Build.VERSION_CODES.S) {
-                    platform.clearCommunicationDevice()
-                } else {
+            val mode = platform.mode
+            if (mode != AudioManager.MODE_NORMAL && mode != AudioManager.MODE_IN_COMMUNICATION) return@synchronized false
+            if (platform.sdkInt < Build.VERSION_CODES.S) {
+                val previous = ownership.current
+                if (previous !== null && previous !== this) {
+                    previous.clear()
+                } else if (requestedRoute != null) {
                     try {
                         if (platform.mode == AudioManager.MODE_IN_COMMUNICATION) platform.scoOn = false
                     } finally {
                         platform.stopSco()
+                    }
+                }
+            }
+            ownership.current = this
+            requestedRoute = null
+            systemCallActive = true
+            observedLegacyState = null
+            platform.mode = AudioManager.MODE_IN_COMMUNICATION
+            if (platform.sdkInt >= Build.VERSION_CODES.S) {
+                return@synchronized platform.selectSystemCommunicationDevice(kind, routeId)
+            }
+            val useSpeaker =
+                kind == AudioRouteKind.SPEAKER ||
+                    (kind == AudioRouteKind.SYSTEM && !platform.hasWiredOrUsbOutput)
+            platform.speakerphoneOn = useSpeaker
+            true
+        }
+
+    fun clear() =
+        synchronized(ownership) {
+            if (ownership.current !== this) return@synchronized
+            val hadSco = requestedRoute != null
+            val hadSystemCall = systemCallActive
+            try {
+                if (platform.sdkInt >= Build.VERSION_CODES.S) {
+                    platform.clearCommunicationDevice()
+                } else {
+                    if (hadSystemCall && platform.mode == AudioManager.MODE_IN_COMMUNICATION) {
+                        platform.speakerphoneOn = false
+                    }
+                    if (hadSco) {
+                        try {
+                            if (platform.mode == AudioManager.MODE_IN_COMMUNICATION) platform.scoOn = false
+                        } finally {
+                            platform.stopSco()
+                        }
                     }
                 }
             } finally {
@@ -90,6 +150,7 @@ internal class BluetoothCallRoute(
                 platform.mode = AudioManager.MODE_NORMAL
             }
             requestedRoute = null
+            systemCallActive = false
             ownership.current = null
         }
 
@@ -112,6 +173,17 @@ internal class AndroidBluetoothCallPlatform(private val context: Context, privat
         set(value) {
             manager.isBluetoothScoOn = value
         }
+    override var speakerphoneOn: Boolean
+        get() = manager.isSpeakerphoneOn
+        set(value) {
+            manager.isSpeakerphoneOn = value
+        }
+    override val hasWiredOrUsbOutput: Boolean
+        get() =
+            manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any { device ->
+                val kind = AudioRouteDevices.routeKindForDeviceType(device.type)
+                kind == AudioRouteKind.WIRED || kind == AudioRouteKind.USB
+            }
     override val scoState: Int?
         get() =
             context.registerReceiver(null, IntentFilter(AudioManager.ACTION_SCO_AUDIO_STATE_UPDATED))
@@ -136,6 +208,38 @@ internal class AndroidBluetoothCallPlatform(private val context: Context, privat
     override fun selectCommunicationDevice(routeId: Int): Boolean =
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
             outputs().firstOrNull { it.id == routeId }?.let(manager::setCommunicationDevice) == true
+
+    override fun selectSystemCommunicationDevice(
+        kind: AudioRouteKind,
+        routeId: Int,
+    ): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true
+        val available = manager.availableCommunicationDevices
+        val target =
+            when (kind) {
+                AudioRouteKind.SPEAKER -> available.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+                AudioRouteKind.EARPIECE -> available.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE }
+                AudioRouteKind.SYSTEM ->
+                    if (hasWiredOrUsbOutput) {
+                        null
+                    } else {
+                        available.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+                    }
+                AudioRouteKind.WIRED,
+                AudioRouteKind.USB,
+                ->
+                    available.firstOrNull { it.id == routeId }
+                        ?: available.firstOrNull { AudioRouteDevices.routeKindForDeviceType(it.type) == kind }
+                AudioRouteKind.BLUETOOTH,
+                AudioRouteKind.OTHER,
+                -> available.firstOrNull { it.id == routeId }
+            }
+        if (target == null) {
+            manager.clearCommunicationDevice()
+            return true
+        }
+        return manager.setCommunicationDevice(target)
+    }
 
     override fun clearCommunicationDevice() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) manager.clearCommunicationDevice()

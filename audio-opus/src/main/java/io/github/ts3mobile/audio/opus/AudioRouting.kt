@@ -71,6 +71,7 @@ data class AudioRoutingState(
     val safetyMuted: Boolean = false,
     val switching: Boolean = false,
     val input: AudioInputRouting = AudioInputRouting(),
+    val systemCall: Boolean = false,
 ) {
     val selectedRoute: AudioRouteOption
         get() = routes.firstOrNull { it.id == selectedRouteId } ?: SystemRoute

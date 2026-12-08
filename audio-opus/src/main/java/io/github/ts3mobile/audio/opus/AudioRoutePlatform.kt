@@ -24,6 +24,11 @@ internal interface AudioRoutePlatform {
 
     fun selectBluetoothCall(routeId: Int): Boolean
 
+    fun selectSystemCall(
+        kind: AudioRouteKind,
+        routeId: Int,
+    ): Boolean = true
+
     fun clearBluetoothCall()
 
     fun preferredOutput(routeId: Int): AudioDeviceInfo?
@@ -109,6 +114,11 @@ internal class AndroidAudioRoutePlatform(context: Context) : AudioRoutePlatform 
 
     override fun selectBluetoothCall(routeId: Int): Boolean =
         bluetoothCall.outputs().any { it.id == routeId } && bluetoothCall.route.select(routeId)
+
+    override fun selectSystemCall(
+        kind: AudioRouteKind,
+        routeId: Int,
+    ): Boolean = bluetoothCall.route.selectSystemCall(kind, routeId)
 
     override fun canReuseBluetoothCall(routeId: Int): Boolean = bluetoothCall.route.canReuse(routeId)
 

@@ -375,6 +375,8 @@
     <string name="microphone_echo_disabled">设备回声消除已关闭。</string>
     <string name="microphone_echo_unavailable">当前设备未向本次采集提供回声消除。</string>
     <string name="microphone_echo_failed">设备未能应用回声消除。可继续采集，建议尝试耳机。</string>
+    <string name="system_call_mode_title">系统通话模式（强效外放消回音）</string>
+    <string name="system_call_mode_summary">切换至系统语音通话通道与底层硬件消回音（类似 QQ 语音），大幅提升手机大音量外放抗回音效果，但会使用通话音量并可能降低后台游戏或媒体音质。</string>
     <string name="microphone_gate_threshold">音量门控阈值</string>
     <string name="microphone_gate_value">音量门控阈值：%1$d dBFS</string>
     <string name="microphone_mode_gate">音量门控</string>

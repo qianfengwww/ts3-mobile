@@ -36,6 +36,11 @@ internal class MicrophonePreferenceDataStore(private val store: DataStore<Prefer
                 preferences[noise] = settings.noiseSuppression
                 preferences[echo] = settings.echoCancellation
                 preferences[threshold] = settings.gateThresholdDb
+                if (settings.communicationMode) {
+                    preferences[communication] = true
+                } else {
+                    preferences.remove(communication)
+                }
             }
         }
     }
@@ -53,6 +58,7 @@ internal class MicrophonePreferenceDataStore(private val store: DataStore<Prefer
             noiseSuppression = preferences[noise] ?: defaults.noiseSuppression,
             echoCancellation = preferences[echo] ?: defaults.echoCancellation,
             gateThresholdDb = preferences[threshold] ?: defaults.gateThresholdDb,
+            communicationMode = preferences[communication] ?: defaults.communicationMode,
         )
     }
 
@@ -62,5 +68,6 @@ internal class MicrophonePreferenceDataStore(private val store: DataStore<Prefer
         val noise = booleanPreferencesKey("noise_suppression")
         val echo = booleanPreferencesKey("echo_cancellation")
         val threshold = intPreferencesKey("gate_threshold_db")
+        val communication = booleanPreferencesKey("communication_mode")
     }
 }

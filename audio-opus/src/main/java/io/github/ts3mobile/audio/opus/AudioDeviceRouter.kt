@@ -24,12 +24,22 @@ class AudioDeviceRouter internal constructor(
     private var keepMonitoring = false
     private var pendingOutput: Int? = null
     private var knownBluetoothIds: Set<Int>? = null
+    private var systemCallMode = false
 
     @Volatile private var playbackActive = false
 
     @Volatile
     var state: AudioRoutingState = AudioRoutingState.Default
         private set
+
+    fun setSystemCallMode(enabled: Boolean) =
+        synchronized(lifecycleLock) {
+            if (systemCallMode == enabled) return
+            systemCallMode = enabled
+            if (started) {
+                switchRoute(state.selectedRouteId, state, state.error)
+            }
+        }
 
     fun watchDevices() =
         synchronized(lifecycleLock) {
@@ -252,9 +262,15 @@ class AudioDeviceRouter internal constructor(
             if (target != state.selectedRouteId || previousBluetooth == null) {
                 switchRoute(target, updated, error)
             } else {
+                if (updated.systemCall && updated.selectedRouteId == SYSTEM_AUDIO_ROUTE_ID) {
+                    runCatching { platform.selectSystemCall(AudioRouteKind.SYSTEM, SYSTEM_AUDIO_ROUTE_ID) }
+                }
                 publish(updated)
             }
         }
+
+    private fun shouldUseSystemCall(route: AudioRouteOption): Boolean =
+        systemCallMode && !route.bluetoothCall && route.kind != AudioRouteKind.BLUETOOTH
 
     private fun switchRoute(
         routeId: Int,
@@ -262,19 +278,31 @@ class AudioDeviceRouter internal constructor(
         error: AudioRoutingError?,
         recoveringCall: Boolean = false,
     ) {
-        val bluetoothCall = base.routes.any { it.id == routeId && it.bluetoothCall }
-        if (!recoveringCall) publish(base.copy(selectedRouteId = routeId, switching = true, error = error))
+        val targetRoute = base.routes.firstOrNull { it.id == routeId } ?: AudioRoutingState.SystemRoute
+        val bluetoothCall = targetRoute.bluetoothCall
+        val requestSystemCall = shouldUseSystemCall(targetRoute)
+        if (!recoveringCall) {
+            publish(base.copy(selectedRouteId = routeId, switching = true, systemCall = requestSystemCall, error = error))
+        }
+        var activeSystemCall = false
         val failure =
             try {
                 val accepted =
                     if (bluetoothCall) {
                         platform.selectBluetoothCall(routeId)
                     } else {
-                        platform.clearBluetoothCall()
-                        platform.isAvailable(routeId)
+                        val available = platform.isAvailable(routeId)
+                        if (available && requestSystemCall) {
+                            activeSystemCall = platform.selectSystemCall(targetRoute.kind, routeId)
+                            if (!activeSystemCall) platform.clearBluetoothCall()
+                        } else {
+                            platform.clearBluetoothCall()
+                        }
+                        available
                     }
                 if (accepted) null else AudioRoutingError(AudioRoutingErrorKind.SWITCH_DENIED)
             } catch (cause: RuntimeException) {
+                activeSystemCall = false
                 AudioRoutingError(AudioRoutingErrorKind.SWITCH_FAILED, cause.sanitizedFailureTypes())
             }
         if (bluetoothCall && failure != null) {
@@ -286,10 +314,29 @@ class AudioDeviceRouter internal constructor(
                     AudioRoutingError(AudioRoutingErrorKind.SWITCH_FAILED, cause.sanitizedFailureTypes())
                 }
             val fallback = base.selectedRouteId.takeUnless { base.selectedRoute.bluetoothCall } ?: SYSTEM_AUDIO_ROUTE_ID
-            publish(state.copy(selectedRouteId = fallback, switching = false, safetyMuted = true, error = cleanupFailure ?: failure))
+            val fallbackRoute = state.routes.firstOrNull { it.id == fallback } ?: AudioRoutingState.SystemRoute
+            val fallbackSystemCall =
+                shouldUseSystemCall(fallbackRoute) &&
+                    runCatching { platform.selectSystemCall(fallbackRoute.kind, fallback) }.getOrDefault(false)
+            publish(
+                state.copy(
+                    selectedRouteId = fallback,
+                    switching = false,
+                    systemCall = fallbackSystemCall,
+                    safetyMuted = true,
+                    error = cleanupFailure ?: failure,
+                ),
+            )
             return
         }
-        publish(state.copy(switching = false, safetyMuted = state.safetyMuted || failure != null, error = failure ?: state.error))
+        publish(
+            state.copy(
+                switching = false,
+                systemCall = activeSystemCall,
+                safetyMuted = state.safetyMuted || failure != null,
+                error = failure ?: state.error,
+            ),
+        )
     }
 
     private fun publish(updated: AudioRoutingState) {

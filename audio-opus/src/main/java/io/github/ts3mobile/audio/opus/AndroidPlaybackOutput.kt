@@ -18,6 +18,7 @@ internal class AndroidPlaybackOutput(
     private val onUnsafeRoute: (AndroidPlaybackOutput) -> Unit,
     private val stats: ReceiveStats? = null,
     standardBluetoothExperiment: Boolean = false,
+    private val voiceCommunication: Boolean = routeGuard.expectsBluetoothCall(),
 ) : PlaybackOutput {
     private val track: AudioTrack
     private val routingListener: AudioRouting.OnRoutingChangedListener
@@ -33,7 +34,8 @@ internal class AndroidPlaybackOutput(
     private var expandLegacyBufferOnStart = false
     override val startThresholdFrames: Int
     override val prefillFrames: Int get() = profile.startFrames
-    override val keepBluetoothMediaWarm: Boolean get() = profile == PlaybackOutputProfile.BLUETOOTH && !bluetoothCall
+    override val keepBluetoothMediaWarm: Boolean
+        get() = profile == PlaybackOutputProfile.BLUETOOTH && !bluetoothCall && !voiceCommunication
     override val bufferSizeFrames: Int get() = track.bufferSizeInFrames
     override val requiresBluetoothUpgrade: Boolean get() = routeController.requiresBluetoothUpgrade
     private var reportedUnderruns = 0
@@ -54,7 +56,7 @@ internal class AndroidPlaybackOutput(
         check(minimumBytes > 0) { "Unable to determine audio buffer size: $minimumBytes" }
         track =
             AudioTrack.Builder()
-                .setAudioAttributes(voicePlaybackAudioAttributes(bluetoothCall))
+                .setAudioAttributes(voicePlaybackAudioAttributes(bluetoothCall || voiceCommunication))
                 .setAudioFormat(
                     AudioFormat.Builder()
                         .setEncoding(AudioFormat.ENCODING_PCM_16BIT)

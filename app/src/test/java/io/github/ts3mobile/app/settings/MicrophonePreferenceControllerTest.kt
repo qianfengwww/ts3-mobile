@@ -150,6 +150,32 @@ class MicrophonePreferenceControllerTest {
             assertTrue(store.writes.isEmpty())
         }
 
+    @Test fun communicationModeTogglePersistsImmediatelyAndMergesAcrossDelayedRead() =
+        runTest {
+            val store =
+                FakeStore().apply {
+                    value = MicrophoneSettings(volumePercent = 145, gateThresholdDb = -28)
+                    readGate = CompletableDeferred()
+                }
+            val applied = mutableListOf<MicrophoneSettings>()
+            val controller = MicrophonePreferenceController(backgroundScope, store, applied::add)
+            runCurrent()
+            controller.edit(MicrophonePreferenceField.COMMUNICATION_MODE, MicrophoneSettings(communicationMode = true))
+            assertTrue(controller.state.value.settings.communicationMode)
+            store.readGate!!.complete(Unit)
+            runCurrent()
+            val expected = MicrophoneSettings(volumePercent = 145, gateThresholdDb = -28, communicationMode = true)
+            assertEquals(expected, controller.state.value.settings)
+            assertEquals(expected, store.value)
+            assertEquals(expected, applied.last())
+            assertEquals(MicrophonePreferenceStatus.SAVED, controller.state.value.status)
+
+            controller.edit(MicrophonePreferenceField.COMMUNICATION_MODE, expected.copy(communicationMode = false))
+            runCurrent()
+            assertEquals(expected.copy(communicationMode = false), store.value)
+            assertEquals(MicrophonePreferenceStatus.SAVED, controller.state.value.status)
+        }
+
     private class FakeStore : MicrophonePreferenceStore {
         var value = MicrophoneSettings()
         var readGate: CompletableDeferred<Unit>? = null

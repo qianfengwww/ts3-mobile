@@ -165,6 +165,25 @@ internal fun AppSettings(
                                 ),
                                 R.string.settings_voice,
                             )
+                            val canToggleCallMode =
+                                microphonePreferenceStatus != MicrophonePreferenceStatus.LOADING &&
+                                    microphonePreferenceStatus != MicrophonePreferenceStatus.READ_FAILED &&
+                                    activeGuide == null
+                            Panel {
+                                SettingsToggleRow(
+                                    title = stringResource(R.string.system_call_mode_title),
+                                    checked = state.microphoneSettings.communicationMode,
+                                    onCheckedChange = { enabled ->
+                                        onMicrophonePreferenceEdit(
+                                            MicrophonePreferenceField.COMMUNICATION_MODE,
+                                            state.microphoneSettings.copy(communicationMode = enabled),
+                                        )
+                                    },
+                                    detail = stringResource(R.string.system_call_mode_summary),
+                                    enabled = canToggleCallMode,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                )
+                            }
                             SettingsActionGroup(
                                 listOf(
                                     SettingsAction(

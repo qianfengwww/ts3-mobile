@@ -186,13 +186,18 @@ internal class TeamSpeakService : Service(), ConnectionCoordinatorHost {
                 notifications.setPttPrepared(state.value, ready) { microphoneController.floatingPttInputReleased }
             }
         audioDeviceReadout = AudioDeviceReadout(applicationContext, serviceScope, mutableState, audioPlayer)
+        audioRouter = AudioDeviceRouter(applicationContext, ::onAudioRoutingChanged, audioPlayer::hasProtectedBluetoothOutput)
         microphonePreferences =
             MicrophonePreferenceController(serviceScope, microphonePreferenceStore(applicationContext)) { settings ->
                 // Queue every application, including UI edits, in the controller's
                 // publication order so an IO load cannot overtake a newer UI edit.
-                mainHandler.post { if (!destroyed) microphoneController.setSettings(settings) }
+                mainHandler.post {
+                    if (!destroyed) {
+                        audioRouter.setSystemCallMode(settings.communicationMode)
+                        microphoneController.setSettings(settings)
+                    }
+                }
             }
-        audioRouter = AudioDeviceRouter(applicationContext, ::onAudioRoutingChanged, audioPlayer::hasProtectedBluetoothOutput)
         microphoneTrial.watchSession()
         connectionCoordinator =
             ConnectionCoordinator(
@@ -600,7 +605,7 @@ internal class TeamSpeakService : Service(), ConnectionCoordinatorHost {
         val output = audioRouter.preferredOutputDevice()
         audioPlayer.updateRouting(routing, output)
         val input = audioRouter.preferredInputDevice()
-        captureRoutes.update(routing.selectedRouteId, input?.id)?.let { change ->
+        captureRoutes.update(routing.selectedRouteId, input?.id, routing.systemCall)?.let { change ->
             val call = routing.selectedRoute.bluetoothCall
             val bluetoothMedia = output?.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || routing.selectedRoute.leAudio
             microphoneController.setInputRoute(input, call, bluetoothMedia)

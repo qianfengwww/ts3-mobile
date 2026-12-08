@@ -417,6 +417,14 @@ class OpusMicrophoneCapture private constructor(
         inputDevice: ActualAudioDevice?,
         audioEffects: MicrophoneAudioEffects,
     ): EchoCancellationState {
+        if (echoReference?.isSystemCallActive == true) {
+            if (!settings.echoCancellation) return EchoCancellationState.DISABLED
+            return if (audioEffects.echoState == EchoCancellationState.FAILED) {
+                EchoCancellationState.FAILED
+            } else {
+                EchoCancellationState.ENABLED
+            }
+        }
         if (echoReference != null && echoReference.isEchoCoupledRoute(inputDevice)) {
             return if (settings.echoCancellation) EchoCancellationState.ENABLED else EchoCancellationState.DISABLED
         }

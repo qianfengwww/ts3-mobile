@@ -133,9 +133,19 @@ internal class MicrophoneController(
     }
 
     fun setSettings(settings: MicrophoneSettings) {
+        val callModeChanged = state.value.microphoneSettings.communicationMode != settings.communicationMode
         state.update { it.copy(microphoneSettings = settings) }
         val captureMode = floating.capture?.mode ?: state.value.microphoneMode
         microphone.configure(settings, captureMode == MicrophoneMode.VOLUME_GATE)
+        if (callModeChanged && microphone.isCapturing) {
+            scope.launch(captureDispatcher) {
+                transmitMutex.withLock {
+                    if (!closed.get() && microphone.isCapturing) {
+                        if (stopSafely() && shouldCapture()) reconcile()
+                    }
+                }
+            }
+        }
     }
 
     private fun onCaptureState(capture: MicrophoneCaptureState) {

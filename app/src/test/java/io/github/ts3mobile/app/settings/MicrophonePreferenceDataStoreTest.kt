@@ -43,6 +43,30 @@ class MicrophonePreferenceDataStoreTest {
             }
         }
 
+    @Test fun communicationModeRoundTripsAndClearsKeyWhenDisabled() =
+        runBlocking {
+            val file = File(folder.root, "call_mode.preferences_pb")
+            val enabled = MicrophoneSettings(125, true, true, -36, communicationMode = true)
+            var scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+            try {
+                var preferences = PreferenceDataStoreFactory.create(scope = scope) { file }
+                var store = MicrophonePreferenceDataStore(preferences)
+                store.write(enabled)
+                assertEquals(6, preferences.data.first().asMap().size)
+                scope.coroutineContext.job.cancelAndJoin()
+                scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+                preferences = PreferenceDataStoreFactory.create(scope = scope) { file }
+                store = MicrophonePreferenceDataStore(preferences)
+                assertEquals(enabled, store.read())
+                val disabled = enabled.copy(communicationMode = false)
+                store.write(disabled)
+                assertEquals(5, preferences.data.first().asMap().size)
+                assertEquals(disabled, store.read())
+            } finally {
+                scope.coroutineContext.job.cancelAndJoin()
+            }
+        }
+
     @Test fun missingKnownFieldsUseDefaultsButUnknownVersionCannotBeAutomaticallyOverwritten() =
         runBlocking {
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)

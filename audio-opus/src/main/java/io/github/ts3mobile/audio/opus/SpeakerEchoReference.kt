@@ -69,6 +69,12 @@ class SpeakerEchoReference {
     @Volatile
     private var routeSwitching = false
 
+    @Volatile
+    private var systemCallActive = false
+
+    internal val isSystemCallActive: Boolean
+        get() = systemCallActive
+
     internal val routeEpoch: Long
         get() = routeEpochCounter.get()
 
@@ -86,11 +92,14 @@ class SpeakerEchoReference {
     internal fun updateSelectedOutputRoute(
         kind: AudioRouteKind,
         switching: Boolean,
+        systemCall: Boolean = false,
     ) {
         val previousKind = selectedOutputKind
+        val previousSystemCall = systemCallActive
         selectedOutputKind = kind
         routeSwitching = switching
-        if (previousKind != kind || switching) {
+        systemCallActive = systemCall
+        if (previousKind != kind || switching || previousSystemCall != systemCall) {
             if (kind.isPersonalOutput()) {
                 activeOutputKind = kind
             }
@@ -132,6 +141,7 @@ class SpeakerEchoReference {
     }
 
     internal fun isEchoCoupledRoute(inputDevice: ActualAudioDevice?): Boolean {
+        if (systemCallActive) return false
         if (routeSwitching) return false
         if (selectedOutputKind.isPersonalOutput()) return false
         if (activeOutputKind?.isPersonalOutput() == true) return false

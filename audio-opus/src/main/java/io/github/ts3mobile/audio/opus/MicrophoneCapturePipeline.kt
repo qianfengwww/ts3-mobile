@@ -36,7 +36,8 @@ internal class MicrophoneCapturePipeline(
                 processor.reset(preserveLimiter = !routeChanged && options.settings.volumePercent > 0)
             }
             if (routeChanged || previousOptions?.settings?.noiseSuppression != options.settings.noiseSuppression ||
-                previousOptions?.settings?.echoCancellation != options.settings.echoCancellation
+                previousOptions?.settings?.echoCancellation != options.settings.echoCancellation ||
+                previousOptions?.settings?.communicationMode != options.settings.communicationMode
             ) {
                 onConfiguration(options.settings)
             }

@@ -131,6 +131,53 @@ class BluetoothCallRouteTest {
         assertFalse(platform.scoOn)
     }
 
+    @Test fun legacySystemCallEnablesSpeakerphoneUnlessWiredOutputIsPresentAndRestoresNormalModeOnClear() {
+        val platform = Platform(Build.VERSION_CODES.R)
+        val route = BluetoothCallRoute(platform) { 0L }
+
+        assertTrue(route.selectSystemCall(AudioRouteKind.SYSTEM, SYSTEM_AUDIO_ROUTE_ID))
+        assertEquals(AudioManager.MODE_IN_COMMUNICATION, platform.mode)
+        assertTrue(platform.speakerphoneOn)
+
+        platform.hasWiredOrUsbOutput = true
+        assertTrue(route.selectSystemCall(AudioRouteKind.SYSTEM, SYSTEM_AUDIO_ROUTE_ID))
+        assertFalse(platform.speakerphoneOn)
+
+        assertTrue(route.selectSystemCall(AudioRouteKind.SPEAKER, 3))
+        assertTrue(platform.speakerphoneOn)
+
+        assertTrue(route.selectSystemCall(AudioRouteKind.EARPIECE, 4))
+        assertFalse(platform.speakerphoneOn)
+
+        assertTrue(route.selectSystemCall(AudioRouteKind.SPEAKER, 3))
+        assertTrue(platform.speakerphoneOn)
+        assertTrue(route.select(7))
+        assertFalse(platform.speakerphoneOn)
+        assertTrue(platform.scoOn)
+
+        assertTrue(route.selectSystemCall(AudioRouteKind.SPEAKER, 3))
+        assertFalse(platform.scoOn)
+        assertEquals(1, platform.stops)
+        assertTrue(platform.speakerphoneOn)
+
+        route.clear()
+        assertFalse(platform.speakerphoneOn)
+        assertEquals(AudioManager.MODE_NORMAL, platform.mode)
+    }
+
+    @Test fun modernSystemCallSelectsSystemCommunicationDeviceAndHandsOverCleanlyWithSco() {
+        val platform = Platform(Build.VERSION_CODES.S)
+        val route = BluetoothCallRoute(platform) { 0L }
+
+        assertTrue(route.selectSystemCall(AudioRouteKind.SPEAKER, 3))
+        assertEquals(AudioManager.MODE_IN_COMMUNICATION, platform.mode)
+        assertEquals(AudioRouteKind.SPEAKER to 3, platform.selectedSystemCall)
+
+        route.clear()
+        assertEquals(1, platform.modernClears)
+        assertEquals(AudioManager.MODE_NORMAL, platform.mode)
+    }
+
     private class Platform(override val sdkInt: Int = Build.VERSION_CODES.R) : BluetoothCallPlatform {
         var requestedMode = AudioManager.MODE_NORMAL
         var telephonyMode: Int? = null
@@ -142,10 +189,13 @@ class BluetoothCallRouteTest {
         override var scoOn = false
         override var scoState: Int? = null
         override var communicationDeviceId: Int? = null
+        override var speakerphoneOn = false
+        override var hasWiredOrUsbOutput = false
         var starts = 0
         var stops = 0
         var modernClears = 0
         var selectedDevice: Int? = null
+        var selectedSystemCall: Pair<AudioRouteKind, Int>? = null
 
         override fun startSco() {
             starts++
@@ -160,9 +210,18 @@ class BluetoothCallRouteTest {
             return true
         }
 
+        override fun selectSystemCommunicationDevice(
+            kind: AudioRouteKind,
+            routeId: Int,
+        ): Boolean {
+            selectedSystemCall = kind to routeId
+            return true
+        }
+
         override fun clearCommunicationDevice() {
             modernClears++
             selectedDevice = null
+            selectedSystemCall = null
         }
     }
 }
