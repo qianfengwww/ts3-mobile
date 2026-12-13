@@ -6,7 +6,6 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -14,7 +13,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -33,12 +32,13 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.ts3mobile.app.R
 import io.github.ts3mobile.app.service.MicrophoneMode
 import io.github.ts3mobile.app.ui.theme.pushToTalkColors
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun MicrophoneControl(
     mode: MicrophoneMode,
@@ -49,43 +49,56 @@ internal fun MicrophoneControl(
     onPushToTalkChanged: (Boolean) -> Unit,
     microphoneVolumeShortcut: @Composable () -> Unit,
 ) {
-    Surface(color = MaterialTheme.colorScheme.background) {
-        Column(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+        shape = RoundedCornerShape(22.dp),
+        color = MaterialTheme.colorScheme.background,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shadowElevation = 6.dp,
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             MicrophoneModeSelector(mode, onMicrophoneModeChanged)
+            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                when (mode) {
+                    MicrophoneMode.PUSH_TO_TALK ->
+                        PushToTalkButton(
+                            isTransmitting = isTransmitting,
+                            onPushToTalkChanged = onPushToTalkChanged,
+                        )
 
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                    when (mode) {
-                        MicrophoneMode.PUSH_TO_TALK ->
-                            PushToTalkButton(
-                                isTransmitting = isTransmitting,
-                                onPushToTalkChanged = onPushToTalkChanged,
-                            )
-
-                        MicrophoneMode.OFF,
-                        MicrophoneMode.CONTINUOUS,
-                        MicrophoneMode.VOLUME_GATE,
-                        ->
+                    MicrophoneMode.OFF,
+                    MicrophoneMode.CONTINUOUS,
+                    MicrophoneMode.VOLUME_GATE,
+                    ->
+                        Surface(
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                            shape = RoundedCornerShape(16.dp),
+                            color =
+                                if (isTransmitting) {
+                                    MaterialTheme.colorScheme.errorContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant
+                                },
+                            contentColor =
+                                if (isTransmitting) {
+                                    MaterialTheme.colorScheme.onErrorContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                        ) {
                             Row(
-                                modifier = Modifier.heightIn(min = 58.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                             ) {
                                 AppIcon(
-                                    icon =
-                                        if (mode == MicrophoneMode.OFF) {
-                                            UiIcon.MicOff
-                                        } else {
-                                            UiIcon.Mic
-                                        },
+                                    icon = if (mode == MicrophoneMode.OFF) UiIcon.MicOff else UiIcon.Mic,
                                     contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
                                     tint =
                                         if (isTransmitting) {
                                             MaterialTheme.colorScheme.error
@@ -111,12 +124,15 @@ internal fun MicrophoneControl(
                                             },
                                         ),
                                     style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
-                    }
+                        }
                 }
-                microphoneVolumeShortcut()
             }
+            microphoneVolumeShortcut()
         }
     }
 }
@@ -137,7 +153,7 @@ internal fun PushToTalkButton(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .heightIn(min = 58.dp)
+                .heightIn(min = 48.dp)
                 .semantics {
                     role = Role.Button
                     contentDescription = talkDescription
@@ -159,20 +175,30 @@ internal fun PushToTalkButton(
                         }
                     }
                 },
-        shape = MaterialTheme.shapes.small,
+        shape = RoundedCornerShape(16.dp),
         color = pttColors.containerColor,
         contentColor = pttColors.contentColor,
         border = pttColors.borderColor?.let { BorderStroke(1.dp, it) },
         shadowElevation = 0.dp,
     ) {
-        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+        Row(
+            Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+        ) {
             AppIcon(
                 icon = UiIcon.Mic,
                 contentDescription = null,
-                modifier = Modifier.size(22.dp),
+                modifier = Modifier.size(20.dp),
             )
-            Spacer(Modifier.width(10.dp))
-            Text(talkDescription, style = MaterialTheme.typography.labelLarge)
+            Spacer(Modifier.width(8.dp))
+            Text(
+                talkDescription,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }

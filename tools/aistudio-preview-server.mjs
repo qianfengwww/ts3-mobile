@@ -212,19 +212,19 @@ export function renderPreviewHtml(apkStatus) {
 <body>
   <main>
     <div class="header">
-      <h1>TS3 Mobile (Android)</h1>
+      <h1>TS3 Mobile 1.4.0 (Android)</h1>
       <div class="status" role="status" aria-live="polite">
         <span class="dot" aria-hidden="true"></span>
         <span>${badgeText}</span>
       </div>
     </div>
     <p class="lead">
-      本项目为原生 Android 应用（Jetpack Compose + Opus/RNNoise JNI）。可在 Android 设备预览中直接运行，或下载已编译的 Debug APK 到手机安装测试。
+      本项目为原生 Android 应用（Jetpack Compose + Opus/RNNoise JNI），已合并上游 1.4.0 新功能并保留本地全部定制优化。可在 Android 设备预览中直接运行，或下载已编译的 Debug APK 到手机安装测试。
     </p>${downloadSection}
     <section class="grid" aria-label="构建产物信息">
       <div class="card">
-        <div class="label">应用类型</div>
-        <div class="value">Native Android APK</div>
+        <div class="label">应用版本</div>
+        <div class="value">1.4.0 (Native Android APK)</div>
       </div>
       <div class="card">
         <div class="label">Debug APK 大小</div>
@@ -236,11 +236,12 @@ export function renderPreviewHtml(apkStatus) {
       </div>
     </section>
     <section aria-labelledby="recent-updates">
-      <h2 id="recent-updates">当前版本已包含更新</h2>
+      <h2 id="recent-updates">当前版本已包含功能与优化</h2>
       <ul>
+        <li><strong>上游 1.4.0 核心新功能</strong>：频道文件上传与个人头像管理、应用内 GitHub Release 校验下载安装器与双语更新日志、全新设置架构与内联实时麦克风试音工作台、离线经典英文语音提示音与触觉反馈、本地持久化的单人音量/静音与优先发言人自动闪避、以及浮窗 PTT 贴边停靠/闲置透明度/一键静音等增强。</li>
         <li><strong>消息默认定位最新内容</strong>：每次点进「聊天」会话或浏览已保存聊天记录时，自动定位到最新一条消息，不再停留在上次翻阅的历史位置。</li>
-        <li><strong>深色模式按键开麦低眩光配色</strong>：深色模式下应用内与浮窗「按住说话」按钮由刺眼亮橙色改为沉稳暗石板灰（待机）与深松绿（发话中），夜间使用更柔和护眼。</li>
-        <li><strong>系统通话模式（强效外放消回音）</strong>：在「设置 → 麦克风」中支持切换至系统通话硬件回音消除通道，并配合夜间柔和灰字配色。</li>
+        <li><strong>深色模式低眩光配色与快捷切换</strong>：深色模式柔和灰字、低眩光暗石板灰/深松绿按键开麦配色，以及顶栏快捷夜间模式切换。</li>
+        <li><strong>系统通话模式（强效外放消回音）</strong>：保留外放软件消回音管线，并在「设置」与「设置 → 麦克风」中支持一键切换系统通话硬件回音消除通道。</li>
       </ul>
     </section>
   </main>
