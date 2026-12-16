@@ -9,8 +9,10 @@ import android.media.AudioRecord
 import android.media.AudioRouting
 import android.os.Build
 import android.os.Process
+import io.github.ts3mobile.protocol.SignaledEncodedVoiceSource
 import io.github.ts3mobile.protocol.TimedEncodedVoiceFrame
 import io.github.ts3mobile.protocol.TimedEncodedVoiceSource
+import io.github.ts3mobile.protocol.VoiceAvailabilitySignal
 import io.github.ts3mobile.protocol.sanitizedFailureTypes
 import java.util.concurrent.atomic.AtomicLong
 
@@ -20,7 +22,7 @@ class OpusMicrophoneCapture private constructor(
     onStateChanged: (MicrophoneCaptureState) -> Unit,
     private val encodeAudio: Boolean,
     private val echoReference: SpeakerEchoReference? = null,
-) : MicrophoneCapture, TimedEncodedVoiceSource {
+) : MicrophoneCapture, TimedEncodedVoiceSource, SignaledEncodedVoiceSource {
     constructor(
         context: Context,
         onFailure: (Throwable) -> Unit,
@@ -45,9 +47,13 @@ class OpusMicrophoneCapture private constructor(
     private val captureGeneration = AtomicLong(0)
     private val captureOverflow = AtomicLong(0)
     private val levelMeter = MicrophoneLevelMeter()
+    private val voiceAvailability = VoiceAvailabilitySignal()
     override val generation: Long get() = captureGeneration.get()
 
     override fun observeLevels(): MicrophoneLevelSubscription = levelMeter.subscribe()
+
+    override fun observeVoiceAvailability(onChange: () -> Unit): AutoCloseable? =
+        if (encodeAudio) voiceAvailability.observe(onChange) else null
 
     @Volatile
     private var control: MicrophoneCaptureControl? = null
@@ -169,7 +175,7 @@ class OpusMicrophoneCapture private constructor(
                         audioSource = source,
                         enablePlatformAec = options.settings.echoCancellation && !softwareSpeakerAec,
                     )
-                val newControl = MicrophoneCaptureControl(captureGeneration.incrementAndGet())
+                val newControl = MicrophoneCaptureControl(captureGeneration.incrementAndGet(), voiceAvailability::signal)
                 val routingListener =
                     AudioRouting.OnRoutingChangedListener { routing ->
                         val device = routing.routedDevice

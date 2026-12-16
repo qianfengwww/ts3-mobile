@@ -4,74 +4,73 @@
 [![Latest release](https://img.shields.io/github/v/release/monet4070/ts3-mobile?label=release)](https://github.com/monet4070/ts3-mobile/releases/latest)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
-[简体中文](README_ZH.md) · [Download APK](https://github.com/monet4070/ts3-mobile/releases/latest) · [1.4.0 Release Notes](docs/release/1.4.0/RELEASE_NOTES.md) · [Documentation](docs/README.md) · [Report a problem](https://github.com/monet4070/ts3-mobile/issues)
+[简体中文](README_ZH.md) · [Download APK](https://github.com/monet4070/ts3-mobile/releases/latest) · [1.5.0 Release Notes](docs/release/1.5.0/RELEASE_NOTES.md) · [Documentation](docs/README.md) · [Report a problem](https://github.com/monet4070/ts3-mobile/issues)
 
-**Use TeamSpeak 3 on Android: join voice channels, exchange messages, talk over other apps with floating PTT, upload & browse channel files, and save your usual servers.**
+**Use TeamSpeak 3 on Android: join voice channels, exchange messages & images, talk over other apps with floating PTT, manage channel files, and save your usual servers.**
 
-> **Current version: 1.4.0 (versionCode 19, Android 8.0+)**
-> Compared with 1.3.1 (code 18), 1.4.0 adds **channel file uploads (up to 20 MiB) & personal avatar management**, **in-app verified GitHub Release updates via Android's system `PackageInstaller`**, **a redesigned Settings architecture with inline miniature theme cards and an inline live microphone workbench**, **offline classic English voice cues & haptics**, **persistent per-user volume/mute (up to 200 UIDs)**, **priority speaker ducking (~10 dB)**, **floating PTT edge snapping / idle opacity / one-tap mute**, and **localized in-app release notes**.
-> See the [1.4.0 Release Notes](docs/release/1.4.0/RELEASE_NOTES.md), [Changelog](CHANGELOG.md), [Installation & Upgrades](docs/INSTALLATION.md#english), and [Verification Status](docs/release/CANDIDATE_STATUS_2026-12-10.md) (public APK downloads follow actual assets published on [GitHub Releases](https://github.com/monet4070/ts3-mobile/releases)).
+> **Current version: 1.5.0 (versionCode 20, Android 8.0+)**
+> Compared with 1.4.0 (code 19), 1.5.0 adds **channel chat image sending & bounded same-server inline image previews**, **member info cards, desktop-style group icons, channel descriptions, talk power requests & optional admin quick actions**, **up to 9 extra local identities with bookmark binding, offline security level upgrades & encrypted `.ts3mbkm` bookmark backups**, **the refreshed Stage UI with customizable channel headers, in-app language switching, Quick Settings Tile & settings search**, and **faster voice entry & channel voice confirmation**.
+> **Note:** After 1.5.0, regular updates will slow down to focus on stability—GitHub [Issues](https://github.com/monet4070/ts3-mobile/issues) and [Pull Requests](https://github.com/monet4070/ts3-mobile/pulls) are warmly welcome.
+> See the [1.5.0 Release Notes](docs/release/1.5.0/RELEASE_NOTES.md), [Changelog](CHANGELOG.md), and [Installation & Upgrades](docs/INSTALLATION.md#english) (public APK downloads follow actual assets published on [GitHub Releases](https://github.com/monet4070/ts3-mobile/releases)).
 
 ## Contents
 
-[What's new in 1.4.0](#whats-new-in-140-vs-131) · [Interface tour](#interface-tour) · [Features](#features) · [Installation](#installation) · [First use](#first-use) · [Interface controls](#interface-controls) · [Voice and audio](#voice-and-audio) · [Channels and users](#channels-and-users) · [Chat and pokes](#chat-and-pokes) · [Files and attachments](#files-and-attachments) · [Server bookmarks](#server-bookmarks) · [Away, background and handoff](#away-background-and-handoff) · [Settings and More menu](#settings-and-the-more-menu) · [Identity backup and restore](#identity-backup-and-restore) · [Offline audio diagnostics](#offline-audio-diagnostics) · [Privacy and limits](#data-privacy-and-limits) · [FAQ](#frequently-asked-questions) · [Build and contribute](#build-and-contribute)
+[What's new in 1.5.0](#whats-new-in-150-vs-140) · [Interface tour](#interface-tour) · [Features](#features) · [Installation](#installation) · [First use](#first-use) · [Interface controls](#interface-controls) · [Voice and audio](#voice-and-audio) · [Channels and users](#channels-and-users) · [Chat and pokes](#chat-and-pokes) · [Files and attachments](#files-and-attachments) · [Server bookmarks](#server-bookmarks) · [Away, background and handoff](#away-background-and-handoff) · [Settings and More menu](#settings-and-the-more-menu) · [Identity backup and restore](#identity-backup-and-restore) · [Offline audio diagnostics](#offline-audio-diagnostics) · [Privacy and limits](#data-privacy-and-limits) · [FAQ](#frequently-asked-questions) · [Build and contribute](#build-and-contribute)
 
 ---
 
-## What's new in 1.4.0 (vs 1.3.1)
+## What's new in 1.5.0 (vs 1.4.0)
 
-### Channel file uploads, avatars & in-app verified updates
+### Channel chat images, member info, group icons & optional moderation
 
-- **Channel file uploads & My avatar:** Upload channel files up to 20 MiB with live progress, safe staged overwrite confirmation, and rotation recovery; open **More options → My avatar** to crop, preview, upload (JPEG ≤180 KiB, EXIF stripped), or clear your avatar.
-- **In-app verified updates & localized release notes:** Compatible official upgrades can now download directly from GitHub Releases inside **Check for updates**, verify SHA-256 and signing certificates automatically, and invoke Android's `PackageInstaller` (with process-restart resume, cache reuse, and browser fallback). Bilingual release notes default to your device language with an in-reader `English` / `简体中文` switcher.
+- **Channel chat image sending & inline previews:** Send EXIF-stripped images (<4 MiB) directly in channel chat via desktop-compatible `ts3file://` links (strictly disabled in private chat), and preview same-server image attachments in memory (default **Wi-Fi only**, external links never auto-fetched), plus channel image previews, folder creation, and confirmed file deletion.
+- **Member info, group icons, talk power & optional admin actions:** Long-press any member for a full Member info card, view aligned desktop-style built-in and custom group icons, read channel descriptions, request talk power, and optionally enable drag-to-move, Move to channel, Grant/Revoke talk power, Kick, and Create temporary channel in **Settings → Channels and chat**.
 
-### Redesigned Settings, voice cues, persistent volumes & floating PTT ergonomics
+### Extra identities, Stage UI, customization & responsiveness
 
-- **Task-first Settings & inline microphone workbench:** Streamlined Settings Overview with an attention banner, status badges, inline miniature theme preview cards, consolidated **Local data**, and inline **About and updates**; **Microphone settings** now offers an inline live local mic test alongside mode and device selection; **Background and notifications** unifies battery and notification health.
-- **Classic English voice cues & haptics:** Built-in offline desktop-style English voice announcements and crisp PTT clicks (or compact short tones), routed over media without taking audio focus and strictly muted to haptics-only during playback mute, Bluetooth safety mute, or unconfirmed Bluetooth routes.
-- **Per-user volume persistence, priority speaker ducking & floating PTT polish:** Encrypted local per-UID volume/mute memory (up to 200 entries), smooth ~10 dB ducking when a priority speaker talks, plus floating PTT edge snapping, portrait/landscape position memory, 35%–100% idle opacity slider, and expanded one-tap listening mute.
+- **Extra identity profiles, security upgrades & encrypted `.ts3mbkm` backups:** Create up to 9 extra local identities in a separate Keystore-encrypted vault and bind bookmarks to specific identities; upgrade identity security levels offline; export and import passphrase-encrypted `.ts3mbkm` bookmark backups.
+- **Stage UI, language switcher, Quick Settings Tile & voice hardening:** Warm-paper and terracotta palette with 4 panoramic header illustrations and local custom photo cropping, in-app English/Chinese switching, Quick Settings Tile, searchable Settings, faster voice entry via async group loading, channel voice confirmation, lower background wakeups, and a one-time 1.5.0 community notice with feedback links in **Settings → About and updates**.
 
-> Full list in [1.4.0 Release Notes](docs/release/1.4.0/RELEASE_NOTES.md) and [CHANGELOG.md](CHANGELOG.md). Previous 1.3.1 stability notes remain in [1.3.1 Release Notes](docs/release/1.3.1/RELEASE_NOTES.md).
+> Full list in [1.5.0 Release Notes](docs/release/1.5.0/RELEASE_NOTES.md) and [CHANGELOG.md](CHANGELOG.md). Previous 1.4.0 notes remain in [1.4.0 Release Notes](docs/release/1.4.0/RELEASE_NOTES.md).
 
 ---
 
 ## Interface tour
 
-| Channels and members | Channel files & upload |
+| Stage connection home | Connected channels, welcome banner & voice capsule |
 | :---: | :---: |
-| ![1.4.0 connected channel tree and member list with microphone off on local demo server](docs/images/1.4.0/en/channels.png) | ![1.4.0 channel files dialog showing synthetic channel files and the Upload file button](docs/images/1.4.0/en/channel-files.png) |
+| ![1.5.0 Stage connection home screen with Orbital Echo artwork, cached own avatar, warm-paper sheet, Paste invite, and Recent servers](docs/images/1.5.0/en/connection.png) | ![1.5.0 connected channel tree with panoramic header, custom member avatars, server welcome banner, and floating voice capsule](docs/images/1.5.0/en/channels.png) |
 
-| Settings overview | Microphone workbench | Listening and output |
+| Channel chat & inline image preview | Member info card | Channel files & image preview |
 | :---: | :---: | :---: |
-| ![1.4.0 Settings overview with status badges, inline theme preview cards, and consolidated groups](docs/images/1.4.0/en/settings.png) | ![1.4.0 Microphone settings workbench with inline local mic test, mode selector, and tuning controls](docs/images/1.4.0/en/microphone-test.png) | ![1.4.0 Listening and output screen with output devices, playback profile, priority ducking, and saved volumes](docs/images/1.4.0/en/audio-devices.png) |
+| ![1.5.0 channel chat showing a bounded same-server inline image preview and the image-send composer button](docs/images/1.5.0/en/channel-chat.png) | ![1.5.0 Member info dialog showing client version, online time, server/channel groups, and local listening volume](docs/images/1.5.0/en/member-details.png) | ![1.5.0 channel files dialog with New folder, image preview eye icon, delete action, and Upload file](docs/images/1.5.0/en/channel-files.png) |
 
-| Sound cues and haptics | Floating PTT | Background and notifications |
-| :---: | :---: | :---: |
-| ![1.4.0 Sound cues and haptics settings with Classic English voice, Compact short tones, and event previews](docs/images/1.4.0/en/sound-cues.png) | ![1.4.0 Floating PTT settings with pinned live preview, edge snapping, and idle opacity slider](docs/images/1.4.0/en/floating-ptt.png) | ![1.4.0 Unified Background and notifications screen with health summary and notification channels](docs/images/1.4.0/en/background-notifications.png) |
+| Stage appearance customization | Settings overview & search |
+| :---: | :---: |
+| ![1.5.0 Appearance screen with live channel preview, Light/Dark/System cards, and 4 built-in panoramic backgrounds](docs/images/1.5.0/en/stage-appearance.png) | ![1.5.0 Settings overview with search icon, Channels and chat toggles, and encrypted bookmark backup](docs/images/1.5.0/en/settings.png) |
 
-> Captured from the **TS3 Mobile 1.4.0 (versionCode 19)** release UI on a clean Android 15 emulator with synthetic data only and no microphone capture: the two channel screens were captured from the published `1.4.0` APK against an isolated local demo TeamSpeak server (microphone set to Off), while the settings gallery was captured offline with no server connected. See the [screenshot index](docs/images/README.md) for the full 13-screen-per-language (26 total) bilingual set.
+> Captured from the published **TS3 Mobile 1.5.0 (versionCode 20)** release APK on a clean Android 15 emulator with synthetic data only and no microphone capture: connected screens were captured against an isolated local loopback demo TeamSpeak server (`voice.example.com`, microphone set to Off), while connection home, Settings, and Appearance were captured offline. See the [screenshot index](docs/images/README.md) for all 1.5.0 bilingual screens plus archived 1.4.0 audio/PTT/diagnostics galleries.
 
-TS3 Mobile is an open-source, unofficial client with a warm cream/terracotta interface, outline icons,
-English and Simplified Chinese. Connect directly to your TeamSpeak server; there is no project account
-to register.
+TS3 Mobile is an open-source, unofficial client featuring a refreshed warm-paper & terracotta Stage UI,
+customizable panoramic channel headers, English and Simplified Chinese (switchable in-app). Connect
+directly to your TeamSpeak server; there is no project account to register.
 
 ## Features
 
 | What you want to do | What the app provides |
 | --- | --- |
-| Talk with teammates | Push-to-talk, continuous, volume gate, and Off; quick input gain, RNNoise, device AEC, and local mic test |
-| Talk over another app | Connected floating PTT (Standard/Minimal styles, live speaker strip, notification recall, optional auto-show) |
-| Browse and join channels | Channel hierarchy, expandable members, public/password-protected joins, and local search |
-| Invite teammates | Open, paste, or share server and channel invites; preview the destination before connecting |
-| Send text and read offline | Channel/private chat, separate drafts, unread counts, BBCode, link confirmation, and opt-in encrypted local chat history |
-| Channel files and avatars | Upload and download channel files up to 20 MiB, save same-server chat attachments, and change your avatar |
-| Get someone's attention | Member-list poke icon, optional reason, in-app notices, and generic background notifications |
-| Keep servers handy | Up to 50 named bookmarks, credential isolation, offline channel lists, Connect, Edit, Delete, and opt-in encrypted passwords |
-| Control listening & devices | Separate mic/playback selection (LE Audio & explicit Bluetooth call headset mic), Stability-first/Balanced profiles, actual-device panel, Bluetooth safeguards, per-user volume |
+| Talk with teammates | Push-to-talk, continuous, volume gate, and Off; adaptive floating voice capsule, input gain, RNNoise, device AEC, inline local mic test, and channel voice confirmation |
+| Talk over another app | Connected floating PTT (Standard/Minimal styles, edge snapping, idle opacity, live speaker strip, notification recall, optional auto-show) and Quick Settings Tile |
+| Customize look & language | Warm-paper Stage UI, Light/Dark/System themes, 4 panoramic channel headers + local custom photo crop, 3 default avatar styles, Reduce motion, and in-app English/Chinese switcher |
+| Browse channels & inspect members | Hierarchical channel tree, desktop-style & custom group icons, spacer dividers, channel descriptions, talk power requests, server welcome banner, long-press Member info, and optional admin quick actions |
+| Send text & channel images | Channel/private chat, direct channel image sending (EXIF-stripped `ts3file://`), bounded same-server inline image previews (default Wi-Fi only), BBCode, and opt-in encrypted local chat history |
+| Manage channel files & avatars | Upload/download up to 20 MiB, preview channel images (EXIF-aware), create folders, confirmed delete, save chat attachments, and upload/clear your avatar |
+| Invite & poke teammates | Open, paste, or share server/channel invites with pre-connect preview; member-list poke with optional reason and privacy-first background notifications |
+| Manage identities & bookmarks | Primary identity + up to 9 extra local identities, offline security level upgrade, up to 50 bookmarks with per-bookmark identity binding, offline channel lists, and encrypted `.ts3mbak` / `.ts3mbkm` backups |
+| Control listening & audio devices | Separate mic/playback selection, Stability-first/Balanced profiles, classic English voice cues & haptics, priority speaker ducking, persistent per-user volumes, and Bluetooth safeguards |
 | Listen while watching or playing | Voice shares media volume without taking audio focus or switching Android into call mode |
-| Step away or switch networks | Away status, brief network-handoff session preservation, reconnect recovery, background checks, notification controls |
-| Back up identity & diagnose audio | Verified encrypted `.ts3mbak` identity export/import & rollback, offline audio diagnostics JSON export, on-demand feature help |
-| Keep data local | Separately encrypted identity/form/bookmarks/chat history; no ads, analytics SDK, or project relay |
+| Step away, switch networks & diagnose | Away status, network-handoff preservation, reconnect recovery, searchable Settings & on-demand Feature help, and redacted offline diagnostics JSON export |
+| Keep data local | Separately Keystore-encrypted vaults excluded from Android backup; no ads, analytics SDK, or project relay |
 
 ## Installation
 
@@ -150,6 +149,8 @@ The collapsible **Audio devices in use** panel on that page separately reports s
 | Hold / push-to-talk | Captures and sends while the button is held | First-time use, noisy rooms, precise control |
 | Always on (continuous) | Captures and sends continuously | Ongoing speech, preferably with headphones |
 | Gate / volume gate | Captures continuously; sends above threshold with short onset/tail buffers | Automatic transmission based on voice level |
+
+**In the 1.5.0 development build**, the microphone waits for server confirmation of your channel. If someone moves you or a channel restore fails, check the channel name before resuming continuous or gated speech. See [Microphone modes](docs/USER_GUIDE.md#microphone-modes).
 
 **A quiet gate still uses the microphone.** Listening is not Off; choose **Off** to stop capture completely. With the chat keyboard open, the compact voice bar's mic-off icon stops capture directly.
 
@@ -235,7 +236,9 @@ See [User Guide — Files and server images](docs/USER_GUIDE.md#files-and-server
 
 ![TS3 Mobile 1.4.0 in English: saved servers and the Edit bookmark dialog (synthetic sample data)](docs/images/1.4.0/en/bookmarks-and-editor.png)
 
-Open **Choose a saved server** on the connection form or **More options → Server bookmarks**. Each card separates name, address, and nickname; **Connect now** is the primary action (it will not replace an active session), and the top-right ellipsis holds management actions.
+In the 1.5.0 development build, tap a row under **Bookmarks** to fill the form, then tap **Connect** when ready. **Recent** fills only the address and port. Use **Manage** to remove a recent entry.
+
+Open **Bookmarks → All bookmarks** or **More options → Server bookmarks** for the full list. Each card shows the name, address and nickname. **Connect now** requires an idle session. The top-right menu contains the other actions.
 
 | Goal | Action |
 | --- | --- |
@@ -262,12 +265,13 @@ Open **Choose a saved server** on the connection form or **More options → Serv
 
 | Settings section | What it contains |
 | --- | --- |
-| Voice and audio | **Listening and output**, **Microphone settings**, **Floating PTT**, **Sound cues and haptics** |
-| Reliability, identity and data | **Background and notifications** (battery health, connection, private messages and pokes), **Identity and backups**, **Local data** (chat history and saved per-user volumes) |
-| Appearance (inline) | Miniature-preview theme cards directly on Settings Overview (**Light**, **Dark**, **Follow system**) |
-| Help and support | **Feature help** (searchable), **Diagnostics**, and inline **About and updates** |
+| Voice and audio | **Listening and output**, **Microphone settings**, **Floating PTT** (with Quick Settings tile pinning), **Sound cues and haptics** |
+| Channels and chat | **Admin quick actions** (off by default), **Chat image auto-preview** (default **Wi-Fi only**), and **Local chat history** |
+| Identity, backup and keep-alive | **Identity and backups** (primary identity, offline security-level upgrade, extra local identities), **Bookmark backup** (`.ts3mbkm`), and **Background and notifications** |
+| Appearance and language (inline) | Theme cards (**Light**, **Dark**, **Follow system**), **Channel background and avatars** (built-in illustrations, custom photo crop, default avatars, Reduce motion), and **App language** (**System** / **简体中文** / **English**) |
+| Help and support | **Feature help** (searchable), **Diagnostics**, and **About and updates** |
 
-English or Simplified Chinese follows Android's system/app locale; there is no in-app language toggle.
+Use the search button in Settings to jump directly to common controls. Language defaults to Android's system/app locale and can also be switched directly inside Settings.
 
 ## Identity backup and restore
 
@@ -301,7 +305,7 @@ See [User Guide — Offline audio diagnostics](docs/USER_GUIDE.md#offline-audio-
 
 No ads, analytics SDK, or automatic project crash backend. Read [Privacy](PRIVACY.md) for complete details.
 
-**Current limits:** One active server at a time. Chat attachments can be downloaded from that server. Whisper, server administration, and multi-server tabs are unsupported. Tested device and Android coverage is recorded in [Compatibility & Validation](docs/COMPATIBILITY.md#english).
+**Current limits:** One active server at a time. Chat attachments and channel files transfer only over the active server connection. Whisper, full server-group/permission editing, and multi-server tabs remain out of scope (lightweight optional moderation actions are off by default in **Settings → Channels and chat**). Tested device and Android coverage is recorded in [Compatibility & Validation](docs/COMPATIBILITY.md#english).
 
 ## Frequently asked questions
 
@@ -312,13 +316,15 @@ No ads, analytics SDK, or automatic project crash backend. Read [Privacy](PRIVAC
 | Quiet gate shows a mic indicator | Expected continuous capture; choose **Off** to stop completely |
 | Floating PTT does not auto-show | Grant overlay permission and enable **Auto-show when leaving the app** in **Settings → Floating PTT**; join a channel with mic idle (Back gesture requires Android 12+), or tap **Show PTT** in the notification |
 | No incoming poke alert | Notification permission, app notifications, **Poke alerts** channel, DND, and background policy |
-| Chat gone after restart | Live chat resets; if you opted in under **Settings → Local data**, browse saved new messages there |
+| Chat gone after restart | Live chat resets; if you opted in under **Settings → Channels and chat**, browse saved new messages there |
 | Bookmark passwords cleared after editing | Expected 1.3.0 credential isolation when changing host, port, or channel; re-enter passwords for the new target |
 | APK conflicts with existing app | Compare package ID and signing certificate; keep current data and avoid immediate uninstall |
 
 See [Troubleshooting](docs/TROUBLESHOOTING.md) and the [User Guide](docs/USER_GUIDE.md). For unresolved problems, follow [Support](SUPPORT.md#english) to open an [issue](https://github.com/monet4070/ts3-mobile/issues) with version, device, steps, and sanitized diagnostics (never post real servers, passwords, identities, or participant data). Report security vulnerabilities [privately](SECURITY.md).
 
 ## Build and contribute
+
+The [proposed roadmap after 1.5.0 (Chinese)](docs/plans/ROADMAP_AFTER_1_5_ZH.md) covers mobile voice recovery, identity migration and faster access to favorite channels.
 
 Use **JDK 17**, **Android SDK Platform 35**, **Build Tools 35.0.0**, **NDK 27.0.12077973**, and **CMake 3.22.1**. Set your SDK path using [local.properties.example](local.properties.example), then run:
 
@@ -329,3 +335,5 @@ Use **JDK 17**, **Android SDK Platform 35**, **Build Tools 35.0.0**, **NDK 27.0.
 Use `gradlew.bat` on Windows. See [Contributing](CONTRIBUTING.md), [Architecture](ARCHITECTURE.md), [Releases](docs/release/README.md), and [Support](SUPPORT.md#english). Release assembly and production signing/publication are separate steps.
 
 Built on [ts3j](https://github.com/Manevolent/ts3j), licensed under [Apache-2.0](LICENSE) with [third-party notices](THIRD_PARTY_NOTICES.md). Not affiliated with, endorsed by, or sponsored by TeamSpeak Systems GmbH. Thanks to [@polleyr](https://github.com/polleyr) for [server-password authentication](https://github.com/monet4070/ts3-mobile/pull/1) and English localization. Follow the [Code of Conduct](CODE_OF_CONDUCT.md) when contributing.
+
+Thanks to the [LINUX DO](https://linux.do/) community for its open-source sharing spirit and for providing developers with a platform for technical exchange and open-source project showcases. / 感谢 [LINUX DO](https://linux.do/) 社区的开源分享精神，以及为开发者提供的技术交流与开源项目展示平台。

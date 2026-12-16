@@ -10,7 +10,10 @@ class ParticipantAudioSettingsTest {
         assertEquals(1f, ParticipantAudioSettings().gain)
         assertEquals(1.5f, ParticipantAudioSettings(volumePercent = 150).gain)
         assertEquals(0f, ParticipantAudioSettings(volumePercent = 150, muted = true).gain)
-        assertEquals(2f, ParticipantAudioSettings(volumePercent = 500).gain)
+        assertEquals(2f, ParticipantAudioSettings(volumePercent = 200).gain)
+        assertEquals(5f, ParticipantAudioSettings(volumePercent = 500).gain)
+        assertEquals(10f, ParticipantAudioSettings(volumePercent = 1000).gain)
+        assertEquals(10f, ParticipantAudioSettings(volumePercent = 1500).gain)
         assertEquals(0f, ParticipantAudioSettings(volumePercent = 0).gain)
         assertEquals(0f, ParticipantAudioSettings(volumePercent = -10).gain)
     }

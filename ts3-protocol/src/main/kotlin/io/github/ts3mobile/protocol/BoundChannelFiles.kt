@@ -13,6 +13,7 @@ internal class BoundChannelFiles(
     private val transport: Ts3jChannelFiles,
     private val channelId: Int,
     override val supportsUpload: Boolean = false,
+    override val supportsManage: Boolean = supportsUpload,
     private val passwordHash: String = "",
     private val current: () -> Boolean,
 ) : ChannelFiles {
@@ -38,15 +39,40 @@ internal class BoundChannelFiles(
         return if (current()) result else ChannelFileResult.Failed(ChannelFileFailure.SESSION_CHANGED)
     }
 
+    override suspend fun createDirectory(remotePath: String): ChannelFileResult<Unit> {
+        if (!supportsManage) return ChannelFileResult.Failed(ChannelFileFailure.UNSUPPORTED)
+        val result = runInterruptible(Dispatchers.IO) { transport.createDirectory(channelId, remotePath, passwordHash, current) }
+        return if (current()) result else ChannelFileResult.Failed(ChannelFileFailure.SESSION_CHANGED)
+    }
+
+    override suspend fun delete(remotePath: String): ChannelFileResult<Unit> {
+        if (!supportsManage) return ChannelFileResult.Failed(ChannelFileFailure.UNSUPPORTED)
+        val result = runInterruptible(Dispatchers.IO) { transport.delete(channelId, remotePath, passwordHash, current) }
+        return if (current()) result else ChannelFileResult.Failed(ChannelFileFailure.SESSION_CHANGED)
+    }
+
     override suspend fun stageDownload(
         remotePath: String,
         privateDirectory: Path,
+    ): ChannelFileResult<Path> = stageDownload(remotePath, privateDirectory, ChannelFiles.MAX_UPLOAD_BYTES)
+
+    override suspend fun stageDownload(
+        remotePath: String,
+        privateDirectory: Path,
+        maxBytes: Long,
+    ): ChannelFileResult<Path> = stageDownload(remotePath, privateDirectory, maxBytes, automatic = false)
+
+    suspend fun stageDownload(
+        remotePath: String,
+        privateDirectory: Path,
+        maxBytes: Long,
+        automatic: Boolean,
     ): ChannelFileResult<Path> {
         val staged = AtomicReference<Path?>()
         try {
             val result =
                 runInterruptible(Dispatchers.IO) {
-                    transport.download(channelId, remotePath, privateDirectory, passwordHash, current).also {
+                    transport.download(channelId, remotePath, privateDirectory, passwordHash, maxBytes, automatic, current).also {
                         if (it is ChannelFileResult.Success) staged.set(it.value)
                     }
                 }

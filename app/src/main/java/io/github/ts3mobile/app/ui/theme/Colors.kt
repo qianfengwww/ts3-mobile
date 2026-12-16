@@ -58,24 +58,24 @@ internal fun tailSyncColors(dark: Boolean) = if (dark) DarkColors else LightColo
 
 private val LightColors =
     lightColorScheme(
-        primary = Color(0xFFBD4F2C), onPrimary = Color(0xFFFFF7EF),
-        primaryContainer = Color(0xFFF5E3D7), onPrimaryContainer = Color(0xFF9A4025),
-        secondary = Color(0xFF5C5346), onSecondary = Color(0xFFFFF7EF),
+        primary = Color(0xFFB94D2B), onPrimary = Color(0xFFFFFDF7),
+        primaryContainer = Color(0xFFF7E6DC), onPrimaryContainer = Color(0xFFA84023),
+        secondary = Color(0xFF71665E), onSecondary = Color(0xFFFFFDF7),
         secondaryContainer = Color(0xFFEFE8D8), onSecondaryContainer = Color(0xFF4B4235),
-        tertiary = Color(0xFF8D4F1A), onTertiary = Color(0xFFFFF7EF),
+        tertiary = Color(0xFF8D4F1A), onTertiary = Color(0xFFFFFDF7),
         tertiaryContainer = Color(0xFFF3E3CB), onTertiaryContainer = Color(0xFF754018),
-        background = Color(0xFFF5F0E4), onBackground = Color(0xFF201B14),
-        surface = Color(0xFFFFFDF5), onSurface = Color(0xFF201B14),
-        surfaceVariant = Color(0xFFF1EBDD), onSurfaceVariant = Color(0xFF5C5346),
+        background = Color(0xFFFCF9F3), onBackground = Color(0xFF292520),
+        surface = Color(0xFFFFFCF8), onSurface = Color(0xFF292520),
+        surfaceVariant = Color(0xFFEFE9DC), onSurfaceVariant = Color(0xFF71665E),
         // Material 3 menus/dialogs use these roles instead of surface.
-        surfaceDim = Color(0xFFE7DFCF), surfaceBright = Color(0xFFFFFDF5),
-        surfaceContainerLowest = Color(0xFFFFFDF5), surfaceContainerLow = Color(0xFFFBF7EE),
+        surfaceDim = Color(0xFFE7DFCF), surfaceBright = Color(0xFFFFFCF8),
+        surfaceContainerLowest = Color(0xFFFFFCF8), surfaceContainerLow = Color(0xFFFBF7EE),
         surfaceContainer = Color(0xFFFFFAF0), surfaceContainerHigh = Color(0xFFF8F1E4),
         surfaceContainerHighest = Color(0xFFEEE5D5),
-        inverseSurface = Color(0xFF393127), inverseOnSurface = Color(0xFFF5EFE3), inversePrimary = Color(0xFFF3B190),
-        outline = Color(0xFF847967), outlineVariant = Color(0xFFE2D9C3),
+        inverseSurface = Color(0xFF393127), inverseOnSurface = Color(0xFFF5EFE3), inversePrimary = Color(0xFFF2AB8A),
+        outline = Color(0xFF847967), outlineVariant = Color(0xFFE3D9C6),
         surfaceTint = Color.Transparent,
-        error = Color(0xFFAD3C33), onError = Color(0xFFFFF7EF),
+        error = Color(0xFFA02D2E), onError = Color(0xFFFFFDF7),
         errorContainer = Color(0xFFF8E2DB), onErrorContainer = Color(0xFF8D2E27),
     )
 

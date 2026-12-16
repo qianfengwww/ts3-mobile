@@ -5,12 +5,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -27,6 +29,10 @@ import androidx.compose.ui.unit.dp
 import io.github.ts3mobile.app.R
 import io.github.ts3mobile.app.identity.backup.IdentityBackupFailure
 import io.github.ts3mobile.app.identity.documents.IdentityImportFailure
+import io.github.ts3mobile.app.ui.AppIcon
+import io.github.ts3mobile.app.ui.FeatureAction
+import io.github.ts3mobile.app.ui.FeatureTitle
+import io.github.ts3mobile.app.ui.InputDialog
 import io.github.ts3mobile.app.ui.SettingsSection
 import io.github.ts3mobile.app.ui.UiIcon
 
@@ -45,14 +51,43 @@ internal fun IdentityRestoreSection(
     onImportDesktop: (() -> Unit)? = null,
 ) {
     var restoringBackup by remember { mutableStateOf(false) }
+    var showDesktopHint by remember { mutableStateOf(false) }
     val enabled = !otherBusy && !state.active
     OutlinedButton(onClick = { restoringBackup = true }, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
         IdentityActionLabel(UiIcon.Folder, R.string.identity_restore_backup)
     }
     if (onImportDesktop != null) {
-        OutlinedButton(onClick = onImportDesktop, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
-            IdentityActionLabel(UiIcon.FileText, R.string.identity_desktop_import)
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            OutlinedButton(onClick = onImportDesktop, enabled = enabled, modifier = Modifier.weight(1f)) {
+                IdentityActionLabel(UiIcon.FileText, R.string.identity_desktop_import)
+            }
+            IconButton(onClick = { showDesktopHint = true }, modifier = Modifier.size(44.dp)) {
+                AppIcon(
+                    UiIcon.Info,
+                    stringResource(R.string.settings_info_action),
+                    Modifier.size(18.dp),
+                    MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
+    }
+    if (showDesktopHint) {
+        InputDialog(
+            onDismissRequest = { showDesktopHint = false },
+            title = { FeatureTitle(UiIcon.FileText, stringResource(R.string.identity_desktop_import)) },
+            text = {
+                Text(
+                    stringResource(R.string.identity_desktop_export_hint),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            },
+            confirmButton = { FeatureAction(UiIcon.Check, stringResource(R.string.settings_info_close), { showDesktopHint = false }) },
+        )
     }
     if (hasRollback) {
         OutlinedButton(onClick = onRollback, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
@@ -71,6 +106,9 @@ internal fun IdentityRestoreSection(
             if (complete) UiIcon.Check else UiIcon.Info,
             error = state.status == IdentityRestoreStatus.FAILED,
         )
+        if (state.status == IdentityRestoreStatus.DONE && state.source == IdentityImportSource.DESKTOP) {
+            IdentityStatusLine(R.string.identity_desktop_cleanup_reminder, UiIcon.Info)
+        }
         if (state.active && state.status !in setOf(IdentityRestoreStatus.COMMITTING, IdentityRestoreStatus.CANCELLING)) {
             OutlinedButton(onClick = onCancel) { Text(stringResource(R.string.action_cancel)) }
         }
@@ -198,6 +236,8 @@ private fun IdentityRestoreState.message(): Int {
                 if (source == IdentityImportSource.DESKTOP) R.string.identity_desktop_invalid else R.string.identity_invalid_material
             IdentityImportFailure.DOCUMENT_UNREADABLE -> R.string.identity_document_unreadable
             IdentityImportFailure.RESOURCE_LIMIT -> R.string.identity_desktop_size
+            IdentityImportFailure.BACKUP_FILE_SELECTED -> R.string.identity_desktop_backup_file_hint
+            IdentityImportFailure.MULTIPLE_IDENTITIES -> R.string.identity_desktop_multiple_identities
         }
     }
     storeFailure?.let {
@@ -206,6 +246,7 @@ private fun IdentityRestoreState.message(): Int {
             IdentityFailure.STALE_CONFIRMATION -> R.string.identity_confirmation_stale
             IdentityFailure.NO_ROLLBACK -> R.string.identity_no_rollback
             IdentityFailure.INVALID_MATERIAL -> R.string.identity_invalid_material
+            IdentityFailure.PROFILE_LIMIT_REACHED -> R.string.identity_profiles_limit
             IdentityFailure.EMPTY, IdentityFailure.UNREADABLE -> R.string.identity_unreadable
             IdentityFailure.STORAGE_FAILED, IdentityFailure.VERIFICATION_FAILED -> R.string.identity_store_failed
         }

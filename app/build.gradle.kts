@@ -8,6 +8,7 @@ plugins {
 }
 
 val audioComparison = providers.gradleProperty("audioComparison").orNull?.toBooleanStrict() ?: false
+val performanceQa = providers.gradleProperty("performanceQa").orNull?.toBooleanStrict() ?: false
 val localProperties =
     Properties().apply {
         val file = rootProject.file("local.properties")
@@ -36,8 +37,8 @@ android {
         applicationId = "io.github.ts3mobile.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 19
-        versionName = "1.4.0"
+        versionCode = 20
+        versionName = "1.5.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
@@ -70,6 +71,12 @@ android {
                 manifestPlaceholders["appLabel"] = "TS3 Mobile Audio QA"
                 manifestPlaceholders["inviteScheme"] = "ts3server-audioqa"
                 buildConfigField("boolean", "AUDIO_COMPARISON", "true")
+            }
+            if (performanceQa) {
+                applicationIdSuffix = ".perfqa"
+                versionNameSuffix = "-perfqa"
+                manifestPlaceholders["appLabel"] = "TS3 Mobile Performance QA"
+                manifestPlaceholders["inviteScheme"] = "ts3server-perfqa"
             }
         }
         release {

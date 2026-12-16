@@ -9,8 +9,12 @@ data class MicrophoneSettings(
     val communicationMode: Boolean = false,
 ) {
     init {
-        require(volumePercent in 0..200)
+        require(volumePercent in 0..MAX_VOLUME_PERCENT)
         require(gateThresholdDb in -60..-15)
+    }
+
+    companion object {
+        const val MAX_VOLUME_PERCENT = 500
     }
 }
 

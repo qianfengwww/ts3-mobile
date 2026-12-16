@@ -13,7 +13,7 @@ internal class GainEnvelope(sampleRate: Int = 48_000) {
     private var remaining = 0
 
     fun setTarget(gain: Float) {
-        require(gain.isFinite() && gain in 0f..2f)
+        require(gain.isFinite() && gain in 0f..MAX_GAIN)
         if (!initialized || gain == 0f) {
             initialized = true
             current = gain
@@ -33,5 +33,9 @@ internal class GainEnvelope(sampleRate: Int = 48_000) {
             current = if (remaining == 0) target else current + step
         }
         return current
+    }
+
+    companion object {
+        const val MAX_GAIN = 10f
     }
 }

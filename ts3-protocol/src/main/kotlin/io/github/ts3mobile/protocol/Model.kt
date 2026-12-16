@@ -57,6 +57,7 @@ data class Ts3Channel(
     val maxClients: Int? = null,
     val unlimitedClients: Boolean? = null,
     val icon: ServerImage.Icon? = null,
+    val neededTalkPower: Int = 0,
 )
 
 data class Ts3Participant(
@@ -71,6 +72,12 @@ data class Ts3Participant(
     val awayMessage: String = "",
     val avatar: ServerImage.Avatar? = null,
     val isPrioritySpeaker: Boolean = false,
+    val talkPower: Int = 0,
+    val isTalker: Boolean = false,
+    val talkRequest: Boolean = false,
+    val talkRequestMessage: String = "",
+    val serverGroupIds: List<Int> = emptyList(),
+    val channelGroupId: Int? = null,
 )
 
 data class SessionSnapshot(
@@ -79,6 +86,11 @@ data class SessionSnapshot(
     val ownClientId: Int? = null,
     val serverIcon: ServerImage.Icon? = null,
     val serverUid: VirtualServerUid? = null,
+    val welcomeMessage: String? = null,
+    val serverGroupIcons: Map<Int, GroupIconRef> = emptyMap(),
+    val channelGroupIcons: Map<Int, GroupIconRef> = emptyMap(),
+    val serverGroups: Map<Int, Ts3GroupInfo> = emptyMap(),
+    val channelGroups: Map<Int, Ts3GroupInfo> = emptyMap(),
 ) {
     val currentChannelId: Int?
         get() = participants.firstOrNull { it.id == ownClientId }?.channelId

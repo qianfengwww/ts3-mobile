@@ -1,11 +1,6 @@
 package io.github.ts3mobile.app.probe
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,47 +8,36 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import io.github.ts3mobile.app.R
 import io.github.ts3mobile.app.ui.AppIcon
+import io.github.ts3mobile.app.ui.CapsuleSlider
 import io.github.ts3mobile.app.ui.GuideAnchor
+import io.github.ts3mobile.app.ui.QuickTilePinSection
 import io.github.ts3mobile.app.ui.SettingsAction
 import io.github.ts3mobile.app.ui.SettingsActionGroup
 import io.github.ts3mobile.app.ui.SettingsBadgeTone
-import io.github.ts3mobile.app.ui.SettingsOptionCard
 import io.github.ts3mobile.app.ui.SettingsScaffold
 import io.github.ts3mobile.app.ui.SettingsSection
+import io.github.ts3mobile.app.ui.SettingsSegmentedChoice
+import io.github.ts3mobile.app.ui.SettingsSegmentedOption
 import io.github.ts3mobile.app.ui.SettingsToggleRow
-import io.github.ts3mobile.app.ui.SpeakingWaveIcon
 import io.github.ts3mobile.app.ui.UiIcon
 import io.github.ts3mobile.app.ui.guideAnchor
 import kotlin.math.roundToInt
@@ -75,9 +59,13 @@ internal fun FloatingPttSettingsScreen(
     onEdgeSnapChanged: (Boolean) -> Unit = {},
     idleOpacityPercent: Int = FLOATING_PTT_DEFAULT_OPACITY,
     onIdleOpacityChanged: (Int) -> Unit = {},
+    micPermissionGranted: Boolean = true,
+    onOpenAppSettings: () -> Unit = {},
+    isCapturing: Boolean = false,
+    channelPaused: Boolean = false,
 ) {
     val clampedOpacity = idleOpacityPercent.coerceIn(FLOATING_PTT_MIN_OPACITY, FLOATING_PTT_MAX_OPACITY)
-    val needsPermissionAttention = !overlayAllowed || notificationBlock != null
+    val needsPermissionAttention = !overlayAllowed || !micPermissionGranted || notificationBlock != null
     val permissionActions =
         buildList {
             add(
@@ -96,6 +84,19 @@ internal fun FloatingPttSettingsScreen(
                     onClick = onPermissionSettings,
                 ),
             )
+            if (!micPermissionGranted) {
+                add(
+                    SettingsAction(
+                        title = R.string.ptt_mic_permission_title,
+                        icon = UiIcon.Mic,
+                        detail = R.string.ptt_mic_permission_needed,
+                        badgeText = stringResource(R.string.settings_badge_needs_permission),
+                        badgeTone = SettingsBadgeTone.WARNING,
+                        external = true,
+                        onClick = onOpenAppSettings,
+                    ),
+                )
+            }
             if (notificationBlock != null) {
                 add(
                     SettingsAction(
@@ -143,28 +144,22 @@ internal fun FloatingPttSettingsScreen(
                         SettingsActionGroup(permissionActions, R.string.ptt_settings_permissions)
                     }
                     SettingsSection(stringResource(R.string.ptt_style_title), UiIcon.FloatingPtt) {
-                        Column(Modifier.fillMaxWidth().selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            FloatingPttStyle.entries.forEach { candidate ->
-                                val title =
-                                    if (candidate == FloatingPttStyle.STANDARD) {
-                                        R.string.ptt_standard_style
-                                    } else {
-                                        R.string.ptt_minimal_style
-                                    }
-                                val summary =
-                                    if (candidate == FloatingPttStyle.STANDARD) {
-                                        R.string.ptt_standard_style_summary
-                                    } else {
-                                        R.string.ptt_minimal_style_summary
-                                    }
-                                SettingsOptionCard(
-                                    title = stringResource(title),
-                                    summary = stringResource(summary),
-                                    selected = style == candidate,
-                                    onSelect = { onStyleChanged(candidate) },
-                                )
-                            }
-                        }
+                        SettingsSegmentedChoice(
+                            options =
+                                FloatingPttStyle.entries.map { candidate ->
+                                    val title =
+                                        if (candidate == FloatingPttStyle.STANDARD) {
+                                            R.string.ptt_standard_style
+                                        } else {
+                                            R.string.ptt_minimal_style
+                                        }
+                                    SettingsSegmentedOption(
+                                        label = stringResource(title),
+                                        selected = style == candidate,
+                                        onSelect = { onStyleChanged(candidate) },
+                                    )
+                                },
+                        )
                     }
                     SettingsSection(
                         stringResource(R.string.ptt_settings_display),
@@ -177,13 +172,11 @@ internal fun FloatingPttSettingsScreen(
                             checked = autoShow,
                             onCheckedChange = onAutoShowChanged,
                             detail =
-                                stringResource(
-                                    if (overlayAllowed) {
-                                        R.string.ptt_auto_show_summary
-                                    } else {
-                                        R.string.ptt_auto_show_needs_permission_summary
-                                    },
-                                ),
+                                if (!overlayAllowed) {
+                                    stringResource(R.string.ptt_auto_show_needs_permission_summary)
+                                } else {
+                                    null
+                                },
                             modifier = Modifier.guideAnchor(GuideAnchor.PTT_AUTOSHOW),
                         )
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -191,7 +184,6 @@ internal fun FloatingPttSettingsScreen(
                             stringResource(R.string.ptt_edge_snap_title),
                             edgeSnap,
                             onEdgeSnapChanged,
-                            detail = stringResource(R.string.ptt_edge_snap_summary),
                         )
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -201,13 +193,16 @@ internal fun FloatingPttSettingsScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(stringResource(R.string.ptt_idle_opacity_title), style = MaterialTheme.typography.titleSmall)
-                                Text(
-                                    stringResource(R.string.ptt_idle_opacity_value, clampedOpacity),
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.primary,
-                                )
+                                Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer) {
+                                    Text(
+                                        stringResource(R.string.ptt_idle_opacity_value, clampedOpacity),
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    )
+                                }
                             }
-                            Slider(
+                            CapsuleSlider(
                                 value = clampedOpacity.toFloat(),
                                 onValueChange = { onIdleOpacityChanged(it.roundToInt()) },
                                 valueRange = FLOATING_PTT_MIN_OPACITY.toFloat()..FLOATING_PTT_MAX_OPACITY.toFloat(),
@@ -215,33 +210,30 @@ internal fun FloatingPttSettingsScreen(
                         }
                     }
                     SettingsSection(stringResource(R.string.ptt_current_session), UiIcon.Channel) {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(
-                                stringResource(
-                                    when {
-                                        !overlayAllowed -> R.string.ptt_show_reason_permission
-                                        !channelReady -> R.string.ptt_session_disconnected
-                                        else -> R.string.ptt_session_ready
-                                    },
-                                ),
-                                style = MaterialTheme.typography.titleSmall,
-                                color =
-                                    if (!overlayAllowed) {
-                                        MaterialTheme.colorScheme.error
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurface
-                                    },
-                            )
-                            Text(
-                                stringResource(R.string.ptt_settings_behavior),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
+                        val blocked = !overlayAllowed || notificationBlock != null || isCapturing
+                        Text(
+                            stringResource(
+                                when {
+                                    !overlayAllowed -> R.string.ptt_show_reason_permission
+                                    notificationBlock != null -> R.string.ptt_show_reason_notifications
+                                    isCapturing -> R.string.ptt_show_reason_capturing
+                                    channelPaused -> R.string.voice_channel_paused
+                                    !channelReady -> R.string.ptt_session_disconnected
+                                    else -> R.string.ptt_session_ready
+                                },
+                            ),
+                            style = MaterialTheme.typography.titleSmall,
+                            color =
+                                if (blocked) {
+                                    MaterialTheme.colorScheme.error
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
+                        )
                         Button(
                             onShow,
                             Modifier.fillMaxWidth().guideAnchor(GuideAnchor.PTT_SHOW),
-                            enabled = channelReady && overlayAllowed,
+                            enabled = channelReady && !blocked,
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 AppIcon(UiIcon.FloatingPtt, null, Modifier.size(18.dp))
@@ -249,6 +241,7 @@ internal fun FloatingPttSettingsScreen(
                             }
                         }
                     }
+                    QuickTilePinSection()
                     if (!needsPermissionAttention) {
                         SettingsActionGroup(permissionActions, R.string.ptt_settings_permissions)
                     }
@@ -257,147 +250,3 @@ internal fun FloatingPttSettingsScreen(
         }
     }
 }
-
-@Composable
-private fun FloatingPttLivePreviewCard(
-    style: FloatingPttStyle,
-    edgeSnap: Boolean,
-    idleOpacityPercent: Int,
-) {
-    var expanded by rememberSaveable { mutableStateOf(false) }
-    var previewMuted by rememberSaveable { mutableStateOf(false) }
-    val pillAlpha by animateFloatAsState(
-        targetValue = if (expanded) 1f else idleOpacityPercent / 100f,
-        label = "floating_ptt_preview_alpha",
-    )
-    val palette = MaterialTheme.colorScheme
-    val pillShape =
-        if (edgeSnap) {
-            RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp, topEnd = 0.dp, bottomEnd = 0.dp)
-        } else {
-            RoundedCornerShape(16.dp)
-        }
-
-    Surface(
-        Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.large,
-        color = palette.surface,
-        border = BorderStroke(1.dp, palette.outlineVariant),
-    ) {
-        Column(
-            Modifier.padding(10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    stringResource(R.string.ptt_live_preview_title),
-                    Modifier.weight(1f),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = palette.onSurface,
-                )
-                Text(
-                    if (expanded) {
-                        stringResource(R.string.ptt_live_preview_expanded)
-                    } else {
-                        stringResource(R.string.ptt_live_preview_opacity, idleOpacityPercent)
-                    },
-                    style = MaterialTheme.typography.labelMedium,
-                    color = palette.onSurfaceVariant,
-                )
-            }
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(92.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(
-                        Brush.linearGradient(
-                            colors = listOf(Color(0xFF2D3748), Color(0xFF1A202C), Color(0xFF2C241B)),
-                        ),
-                    ),
-            ) {
-                Text(
-                    stringResource(R.string.ptt_live_preview_backdrop),
-                    Modifier.align(Alignment.TopStart).padding(start = 12.dp, top = 8.dp),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color.White.copy(alpha = 0.48f),
-                )
-                Surface(
-                    modifier =
-                        Modifier
-                            .align(if (edgeSnap) Alignment.CenterEnd else Alignment.Center)
-                            .alpha(pillAlpha)
-                            .testTag(FLOATING_PTT_LIVE_PREVIEW_PILL_TAG),
-                    shape = pillShape,
-                    color = palette.surface,
-                    contentColor = palette.onSurface,
-                    shadowElevation = 6.dp,
-                    border = BorderStroke(1.5.dp, palette.primary),
-                ) {
-                    Row(
-                        Modifier
-                            .clickable(role = Role.Button) { expanded = !expanded }
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        if (style == FloatingPttStyle.STANDARD) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            ) {
-                                SpeakingWaveIcon(
-                                    contentDescription = null,
-                                    tint = Color(0xFF16A34A),
-                                    modifier = Modifier.size(12.dp),
-                                )
-                                Text(
-                                    stringResource(R.string.ptt_live_preview_sample_speaker),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = Color(0xFF16A34A),
-                                )
-                            }
-                        }
-                        AnimatedVisibility(visible = expanded) {
-                            Surface(
-                                modifier =
-                                    Modifier
-                                        .size(30.dp)
-                                        .testTag(FLOATING_PTT_LIVE_PREVIEW_MUTE_TAG)
-                                        .clickable(role = Role.Button) { previewMuted = !previewMuted },
-                                shape = RoundedCornerShape(9.dp),
-                                color = if (previewMuted) palette.error else palette.surfaceVariant,
-                                contentColor = if (previewMuted) palette.onError else palette.onSurfaceVariant,
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    AppIcon(
-                                        if (previewMuted) UiIcon.VolumeOff else UiIcon.Volume,
-                                        stringResource(R.string.ptt_live_preview_mute_desc),
-                                        Modifier.size(16.dp),
-                                    )
-                                }
-                            }
-                        }
-                        Surface(
-                            modifier = Modifier.size(30.dp),
-                            shape = RoundedCornerShape(9.dp),
-                            color = palette.primary,
-                            contentColor = palette.onPrimary,
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                AppIcon(UiIcon.Mic, null, Modifier.size(16.dp))
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-internal const val FLOATING_PTT_LIVE_PREVIEW_PILL_TAG = "floating_ptt_live_preview_pill"
-internal const val FLOATING_PTT_LIVE_PREVIEW_MUTE_TAG = "floating_ptt_live_preview_mute"

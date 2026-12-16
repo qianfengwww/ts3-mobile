@@ -48,9 +48,21 @@ class GainEnvelopeTest {
         assertEquals(1f, envelope.next(), 0f)
     }
 
+    @Test fun supportsDesktopTenTimesBoostRamp() {
+        val envelope = GainEnvelope(48_000)
+        envelope.setTarget(1f)
+        assertEquals(1f, envelope.next(), 0f)
+        envelope.setTarget(GainEnvelope.MAX_GAIN)
+        val ramp = FloatArray(960) { envelope.next() }
+        assertTrue(ramp.first() > 1f && ramp.first() < 1.02f)
+        assertTrue(ramp.toList().zipWithNext().all { (before, after) -> after >= before })
+        assertEquals(10f, ramp.last(), 0f)
+        assertEquals(10f, envelope.next(), 0f)
+    }
+
     @Test fun invalidGainsFailExplicitly() {
         val envelope = GainEnvelope()
-        for (gain in listOf(Float.NaN, Float.POSITIVE_INFINITY, -1f, 2.1f)) {
+        for (gain in listOf(Float.NaN, Float.POSITIVE_INFINITY, -1f, GainEnvelope.MAX_GAIN + 0.1f)) {
             assertThrows(IllegalArgumentException::class.java) { envelope.setTarget(gain) }
         }
     }

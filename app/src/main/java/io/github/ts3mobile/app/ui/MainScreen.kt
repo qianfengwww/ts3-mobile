@@ -1,13 +1,18 @@
 package io.github.ts3mobile.app.ui
 
+import android.app.Activity
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.ScaffoldDefaults
@@ -15,7 +20,9 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -24,11 +31,16 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
+import androidx.core.view.WindowCompat
 import io.github.ts3mobile.app.ConnectionFormState
 import io.github.ts3mobile.app.R
+import io.github.ts3mobile.app.Ts3MobileApplication
 import io.github.ts3mobile.app.bookmarks.BookmarkChannelSelection
 import io.github.ts3mobile.app.bookmarks.BookmarkState
 import io.github.ts3mobile.app.bookmarks.ServerBookmark
@@ -42,6 +54,7 @@ import io.github.ts3mobile.app.service.MicrophoneMode
 import io.github.ts3mobile.app.service.TeamSpeakServiceState
 import io.github.ts3mobile.app.service.UserMessage
 import io.github.ts3mobile.app.service.hasPlaybackFailure
+import io.github.ts3mobile.app.service.needsTalkPowerToSpeak
 import io.github.ts3mobile.app.settings.FeedbackEvent
 import io.github.ts3mobile.app.settings.MicrophonePreferenceField
 import io.github.ts3mobile.app.settings.MicrophonePreferenceStatus
@@ -97,10 +110,12 @@ fun MainScreen(
     onBookmarkConnect: (ServerBookmark) -> Unit = {},
     onBookmarkReload: () -> Unit = {},
     onBookmarkReset: (() -> Unit)? = null,
+    onOpenBookmarkBackup: (() -> Unit)? = null,
     onAwayChanged: (Boolean, String) -> Unit = { _, _ -> },
     onPresenceRetry: () -> Unit = {},
     onResolveUserChannel: (Int, String) -> Int? = { _, _ -> null },
     onOpenRepository: () -> Unit = {},
+    onOpenIssues: () -> Unit = {},
     onSaveDiagnostics: () -> Unit = {},
     onMarkAudioIssue: () -> Unit = {},
     microphonePreferenceStatus: MicrophonePreferenceStatus = MicrophonePreferenceStatus.SAVED,
@@ -121,20 +136,29 @@ fun MainScreen(
     onAppearance: () -> Unit = {},
     onCheckUpdates: () -> Unit = {},
     connectionActions: @Composable () -> Unit = {},
+    connectionRevealReady: Boolean = true,
     onShareServerInvite: (() -> Unit)? = null,
     onShareChannelInvite: (() -> Unit)? = null,
     microphoneTrial: MicrophoneTrialController? = null,
     openChannelFiles: (() -> io.github.ts3mobile.protocol.ChannelFiles?)? = null,
     openServerImages: ((String) -> io.github.ts3mobile.protocol.ServerImages?)? = null,
     openChatAttachment: OpenChatAttachment? = null,
+    onSendChannelMessage: SendChannelImageMessage? = null,
+    openChatImageFiles: ((io.github.ts3mobile.app.chat.ChatBinding) -> io.github.ts3mobile.protocol.ChannelFiles?)? = null,
+    onClearIdentityProfile: () -> Unit = {},
     featureHelpAvailable: Boolean = true,
     onAudioInputSelected: (Int) -> Unit = {},
     onPreviewSoundCue: (FeedbackEvent) -> Unit = {},
     openOwnAvatar: ((String) -> io.github.ts3mobile.protocol.OwnAvatarControl?)? = null,
+    onLoadChannelDetails: (suspend (Int) -> io.github.ts3mobile.protocol.ChannelInfoResult)? = null,
+    onLoadClientDetails: (suspend (Int) -> io.github.ts3mobile.protocol.ClientInfoResult)? = null,
+    onSetTalkPowerRequest: (suspend (Boolean, String) -> io.github.ts3mobile.protocol.ControlOutcome)? = null,
+    moderationCallbacks: ModerationCallbacks? = null,
     isDarkTheme: Boolean = false,
     nightModeEnabled: Boolean = true,
     onToggleNightMode: (() -> Unit)? = null,
 ) {
+    val dispatchPtt = rememberPushToTalkDispatcher(onPushToTalkChanged)
     val snackbar = remember { SnackbarHostState() }
     var guideVisit by rememberSaveable { mutableStateOf<GuideRoute?>(null) }
     var pendingHelpTitle by rememberSaveable { mutableStateOf<Int?>(null) }
@@ -147,10 +171,15 @@ fun MainScreen(
             guideVisit = null
         }
     PokeFeedbackEffect(chatState, snackbar)
-    chatState.pokeNotice?.let { PokeNoticeDialog(it, onPokeDismiss) { onPushToTalkChanged(false) } }
+    chatState.pokeNotice?.let { PokeNoticeDialog(it, onPokeDismiss) { dispatchPtt(false) } }
     var showPresence by rememberSaveable { mutableStateOf(false) }
     var showSearch by rememberSaveable { mutableStateOf(false) }
+    var directSettingsDestination by rememberSaveable { mutableStateOf<SettingsDestination?>(null) }
+    var viewChannel by rememberSaveable { mutableStateOf(false) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
+    var detailsChannelId by rememberSaveable { mutableStateOf<Int?>(null) }
+    var showTalkPower by rememberSaveable { mutableStateOf(false) }
+    var welcomeDismissed by rememberSaveable(serviceState.bookmarkConnection?.token) { mutableStateOf(false) }
     val pages = rememberSaveableStateHolder()
     LaunchedEffect(chatNotification) {
         if (chatNotification != null) {
@@ -159,6 +188,31 @@ fun MainScreen(
         }
     }
     val connected = serviceState.status.phase == ConnectionPhase.CONNECTED
+    LaunchedEffect(connected) {
+        if (!connected) {
+            detailsChannelId = null
+            showTalkPower = false
+        }
+    }
+    val currentChannel = serviceState.snapshot.channels.firstOrNull { it.id == serviceState.snapshot.currentChannelId }
+    val ownParticipant = serviceState.snapshot.participants.firstOrNull { it.id == serviceState.snapshot.ownClientId }
+    val canRequestTalkPower = serviceState.needsTalkPowerToSpeak || ownParticipant?.talkRequest == true
+    if (connected && onLoadChannelDetails != null) {
+        val targetDetailsChannel = detailsChannelId?.let { id -> serviceState.snapshot.channels.firstOrNull { it.id == id } }
+        targetDetailsChannel?.let { channel ->
+            ChannelDetailsDialog(channel, onLoadChannelDetails) { detailsChannelId = null }
+        }
+    }
+    if (connected && showTalkPower && currentChannel != null && onSetTalkPowerRequest != null) {
+        TalkPowerRequestDialog(
+            channelName = currentChannel.name,
+            neededTalkPower = currentChannel.neededTalkPower,
+            currentlyRequested = ownParticipant?.talkRequest == true,
+            currentMessage = ownParticipant?.talkRequestMessage.orEmpty(),
+            onSubmit = onSetTalkPowerRequest,
+            onDismiss = { showTalkPower = false },
+        )
+    }
     val imageConnectionToken = serviceState.bookmarkConnection?.token
     val currentOpenServerImages by rememberUpdatedState(openServerImages)
     val serverImages =
@@ -171,9 +225,25 @@ fun MainScreen(
         }
     val ownAvatarEntry =
         rememberOwnAvatarEntry(serviceState, chatState.binding?.attempt, serverImages, openOwnAvatar) {
-            onPushToTalkChanged(false)
+            dispatchPtt(false)
         }
     val onOpenOwnAvatar = ownAvatarEntry?.open
+    val ownAvatarCache = (LocalContext.current.applicationContext as? Ts3MobileApplication)?.ownAvatars
+    val activeConnection = serviceState.bookmarkConnection
+    val ownAvatar = ownParticipant?.avatar
+    LaunchedEffect(connected, activeConnection, ownParticipant?.id, ownAvatar, serverImages, ownAvatarCache) {
+        if (!connected || activeConnection == null || ownParticipant == null || ownAvatarCache == null || serverImages == null) {
+            return@LaunchedEffect
+        }
+        if (ownAvatar == null) {
+            ownAvatarCache.clear(activeConnection.host, activeConnection.port, activeConnection.identityProfileId)
+        } else {
+            val bitmap = serverImages.uploadedThumbnail(ownAvatar) ?: serverImages.loadAvatar(ownAvatar)
+            if (bitmap != null) {
+                ownAvatarCache.save(activeConnection.host, activeConnection.port, activeConnection.identityProfileId, bitmap)
+            }
+        }
+    }
     var showInviteShare by remember(serviceState.bookmarkConnection?.token, connected) { mutableStateOf(false) }
     if (showInviteShare && onShareServerInvite != null) {
         ShareInviteDialog(onShareServerInvite, onShareChannelInvite) { showInviteShare = false }
@@ -204,6 +274,7 @@ fun MainScreen(
         }) { showSearch = false }
     }
     var showBookmarks by rememberSaveable { mutableStateOf(false) }
+
     if (showBookmarks) {
         val closeBookmarks = {
             showBookmarks = false
@@ -222,6 +293,13 @@ fun MainScreen(
                 serviceState.bookmarkContext(),
                 onBookmarkSaveFromConnection,
                 onReset = onBookmarkReset,
+                onOpenBackup =
+                    onOpenBookmarkBackup?.let { openBackup ->
+                        {
+                            closeBookmarks()
+                            openBackup()
+                        }
+                    },
                 onDismiss = closeBookmarks,
             )
         }
@@ -232,6 +310,12 @@ fun MainScreen(
             guideVisit = null
         }
         AppSettings(
+            initialDestination = directSettingsDestination,
+            previews = serverImages,
+            onViewChannel = {
+                viewChannel = true
+                closeSettings()
+            },
             state = serviceState,
             snackbar = snackbar,
             onBack = closeSettings,
@@ -241,7 +325,7 @@ fun MainScreen(
             onMicrophonePreferenceRetry = onMicrophonePreferenceRetry,
             onMicrophonePreferenceReset = onMicrophonePreferenceReset,
             microphoneLevels = microphoneLevels,
-            onPushToTalkChanged = onPushToTalkChanged,
+            onPushToTalkChanged = dispatchPtt,
             onMicrophoneModeChanged = onMicrophoneModeChanged,
             microphoneTrial = microphoneTrial,
             onNotificationSettings = onNotificationSettings,
@@ -255,8 +339,10 @@ fun MainScreen(
             onMarkAudioIssue = onMarkAudioIssue,
             onCheckUpdates = onCheckUpdates,
             onOpenRepository = onOpenRepository,
+            onOpenIssues = onOpenIssues,
             onAudioInputSelected = onAudioInputSelected,
             onAudioOutputSelected = onAudioRouteSelected,
+            onOpenBookmarkBackup = onOpenBookmarkBackup,
             guideRoute = guideVisit,
             onPreviewSoundCue = onPreviewSoundCue,
             onHelpTopicRequested = { title ->
@@ -272,7 +358,10 @@ fun MainScreen(
             featureHelpAvailable && !showBookmarks && !showPresence && !showSearch && !showInviteShare && joinTarget == null &&
                 filesEntry?.showing != true && ownAvatarEntry?.showing != true && chatState.pokeNotice == null &&
                 serviceState.status.phase in setOf(ConnectionPhase.CONNECTED, ConnectionPhase.DISCONNECTED, ConnectionPhase.ERROR)
-        CompositionLocalProvider(LocalGuideAnchors provides anchors) {
+        CompositionLocalProvider(
+            LocalGuideAnchors provides anchors,
+            LocalLiveMicrophone provides serviceState.liveMicrophone(onMicrophoneModeChanged),
+        ) {
             MainFeatureHelp(
                 canShowHelp,
                 connected,
@@ -290,13 +379,46 @@ fun MainScreen(
                     recordGuideVisit(expectedRoute.takeIf { it == GuideRoute.BOOKMARKS })
                     showBookmarks = true
                 }
-                val largeText = LocalDensity.current.fontScale > 1.3f
                 val showRecoveringChat = chatState.established && chatState.scope != null && !chatState.connected
                 val inSession = serviceState.status.phase == ConnectionPhase.CONNECTED || showRecoveringChat
+                val arrival = Modifier.sessionArrival(inSession)
+                val view = LocalView.current
+                val darkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
+                val restoreStatusBarColor = MaterialTheme.colorScheme.background.toArgb()
+                val stageStatusBarColor = if (inSession) sessionStageBackground().toArgb() else Color.Transparent.toArgb()
+                if (!view.isInEditMode) {
+                    SideEffect {
+                        val window = (view.context as? Activity)?.window
+                        if (window != null) {
+                            @Suppress("DEPRECATION")
+                            window.statusBarColor = stageStatusBarColor
+                            WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = false
+                        }
+                    }
+                    DisposableEffect(view, darkTheme, restoreStatusBarColor) {
+                        onDispose {
+                            val restoreWindow = (view.context as? Activity)?.window
+                            if (restoreWindow != null) {
+                                @Suppress("DEPRECATION")
+                                restoreWindow.statusBarColor = restoreStatusBarColor
+                                WindowCompat.getInsetsController(restoreWindow, view).isAppearanceLightStatusBars = !darkTheme
+                            }
+                        }
+                    }
+                }
+                val moderationHost =
+                    rememberSessionModerationHost(
+                        serviceState = serviceState,
+                        callbacks = moderationCallbacks,
+                        snackbar = snackbar,
+                        refreshKey = showSettings,
+                        connectionAttempt = chatState.binding?.attempt,
+                        onBeforeAction = { dispatchPtt(false) },
+                    )
                 val toggleNightModeAction =
                     onToggleNightMode?.let { toggle ->
                         {
-                            onPushToTalkChanged(false)
+                            dispatchPtt(false)
                             toggle()
                         }
                     }
@@ -309,6 +431,19 @@ fun MainScreen(
                         },
                         if (connected) MainMenuAction(R.string.presence_title, UiIcon.Away) { showPresence = true } else null,
                         if (connected) MainMenuAction(R.string.discovery_title, UiIcon.Search) { showSearch = true } else null,
+                        if (connected && currentChannel != null && onLoadChannelDetails != null) {
+                            MainMenuAction(R.string.channel_details_title, UiIcon.Info) { detailsChannelId = currentChannel.id }
+                        } else {
+                            null
+                        },
+                        if (connected && currentChannel != null && onSetTalkPowerRequest != null && canRequestTalkPower) {
+                            MainMenuAction(R.string.talk_power_dialog_title, UiIcon.Mic) { showTalkPower = true }
+                        } else {
+                            null
+                        },
+                        moderationHost.openCreateChannel?.let {
+                            MainMenuAction(R.string.moderation_create_channel_action, UiIcon.Channel, action = it)
+                        },
                         onOpenOwnAvatar?.let { MainMenuAction(R.string.own_avatar_title, UiIcon.User, action = it) },
                         filesEntry?.let { entry ->
                             MainMenuAction(R.string.channel_files_probe_title, UiIcon.Folder) {
@@ -316,51 +451,47 @@ fun MainScreen(
                             }
                         },
                         MainMenuAction(R.string.bookmarks_title, UiIcon.Bookmark, action = openBookmarks),
-                        if (inSession && toggleNightModeAction != null && nightModeEnabled) {
+                        if (toggleNightModeAction != null && nightModeEnabled) {
                             MainMenuAction(
                                 if (isDarkTheme) R.string.action_night_mode_off else R.string.action_night_mode_on,
                                 if (isDarkTheme) UiIcon.Sun else UiIcon.Moon,
+                                startsGroup = true,
                                 action = toggleNightModeAction,
                             )
                         } else {
                             null
                         },
-                        MainMenuAction(R.string.settings_title, UiIcon.Settings, startsGroup = true) {
+                        MainMenuAction(
+                            R.string.appearance_title,
+                            UiIcon.Image,
+                            startsGroup = toggleNightModeAction == null || !nightModeEnabled,
+                        ) {
+                            directSettingsDestination = SettingsDestination.APPEARANCE
+                            showSettings = true
+                        },
+                        MainMenuAction(R.string.settings_title, UiIcon.Settings) {
+                            directSettingsDestination = null
                             recordGuideVisit(expectedRoute.takeIf { it?.settingsEntry != null })
                             showSettings = true
                         },
                     )
                 val openMenuCallback = {
                     onUserNavigation()
-                    onPushToTalkChanged(false)
+                    dispatchPtt(false)
                 }
                 Scaffold(
-                    containerColor = if (inSession) sessionStageBackground() else MaterialTheme.colorScheme.background,
+                    containerColor = sessionStageBackground(),
                     contentWindowInsets =
                         if (inSession) {
                             ScaffoldDefaults.contentWindowInsets.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
                         } else {
-                            ScaffoldDefaults.contentWindowInsets
+                            ScaffoldDefaults.contentWindowInsets.only(WindowInsetsSides.Horizontal)
                         },
                     snackbarHost = {
                         SnackbarHost(
                             hostState = snackbar,
-                            modifier = if (inSession) Modifier.navigationBarsPadding() else Modifier,
+                            modifier = Modifier.navigationBarsPadding(),
                         )
-                    },
-                    topBar = {
-                        if (!inSession) {
-                            MainScreenAppBar(
-                                serviceState.status.phase,
-                                largeText,
-                                openMenuCallback,
-                                menuActions,
-                                guidedAction = expectedRoute?.menuLabel,
-                                isDarkTheme = isDarkTheme,
-                                nightModeEnabled = nightModeEnabled,
-                                onToggleNightMode = toggleNightModeAction,
-                            )
-                        }
                     },
                 ) { contentPadding ->
                     Column(
@@ -372,24 +503,28 @@ fun MainScreen(
                     ) {
                         val context = LocalContext.current
                         val statusText = serviceState.resolveStatusText(context)
-                        if (serviceState.status.phase == ConnectionPhase.CONNECTED) {
-                            statusText?.let { detail -> StatusMessage(serviceState.status.phase, detail) }
-                        }
-                        serviceState.microphoneError?.let { message ->
-                            StatusMessage(ConnectionPhase.ERROR, message.resolve(context))
-                        }
-                        if (serviceState.hasPlaybackFailure) {
-                            StatusMessage(ConnectionPhase.ERROR, stringResource(R.string.playback_failed))
-                        }
-                        serviceState.channelError?.let { message ->
-                            StatusMessage(ConnectionPhase.ERROR, message.resolve(context))
-                        }
-                        serviceState.audioRouting.error?.let { error ->
-                            StatusMessage(ConnectionPhase.ERROR, UserMessage.AudioRouting(error).resolve(context))
-                        }
+                        val alertMessages =
+                            listOfNotNull(
+                                serviceState.microphoneError?.resolve(context),
+                                if (serviceState.hasPlaybackFailure) stringResource(R.string.playback_failed) else null,
+                                serviceState.channelError?.resolve(context),
+                                serviceState.audioRouting.error?.let { UserMessage.AudioRouting(it).resolve(context) },
+                            )
 
                         if (inSession) {
+                            if (serviceState.status.phase == ConnectionPhase.CONNECTED) {
+                                statusText?.let { detail -> StatusMessage(serviceState.status.phase, detail) }
+                            }
+                            alertMessages.forEach { detail -> StatusMessage(ConnectionPhase.ERROR, detail) }
                             ConnectedContent(
+                                modifier = arrival,
+                                viewChannel = viewChannel,
+                                onChannelViewed = { viewChannel = false },
+                                onOpenMicrophoneSettings = {
+                                    dispatchPtt(false)
+                                    directSettingsDestination = SettingsDestination.MICROPHONE
+                                    showSettings = true
+                                },
                                 state = serviceState,
                                 onDisconnect = onDisconnect,
                                 onPlaybackMutedChange = onPlaybackMutedChange,
@@ -397,7 +532,7 @@ fun MainScreen(
                                 onParticipantVolumeChange = onParticipantVolumeChange,
                                 onAudioRouteSelected = onAudioRouteSelected,
                                 onMicrophoneModeChanged = onMicrophoneModeChanged,
-                                onPushToTalkChanged = onPushToTalkChanged,
+                                onPushToTalkChanged = dispatchPtt,
                                 onJoinChannel = onJoinChannel,
                                 chat = chatState,
                                 onChatDraft = onChatDraft,
@@ -415,7 +550,19 @@ fun MainScreen(
                                 openServerImages = openServerImages,
                                 serverImages = serverImages,
                                 openChatAttachment = openChatAttachment,
+                                onSendChannelMessage = onSendChannelMessage,
+                                openChatImageFiles = openChatImageFiles,
                                 guideNavigation = navigation,
+                                onOpenChannelDetails =
+                                    onLoadChannelDetails?.let { { channel -> detailsChannelId = channel.id } },
+                                onLoadClientDetails = onLoadClientDetails,
+                                onOpenTalkPower = onSetTalkPowerRequest?.let { { showTalkPower = true } },
+                                moderationActionsFor = moderationHost.participantActions,
+                                onMoveParticipantToChannel = moderationHost.moveParticipantToChannel,
+                                onOpenMoveChannelPicker = moderationHost.openMoveChannelPicker,
+                                onToggleParticipantTalker = moderationHost.toggleParticipantTalker,
+                                welcomeDismissed = welcomeDismissed,
+                                onDismissWelcome = { welcomeDismissed = true },
                                 moreMenu = {
                                     MainScreenMoreMenu(
                                         openMenuCallback,
@@ -436,7 +583,7 @@ fun MainScreen(
                                         },
                                         onCommit = onMicrophonePreferenceCommit,
                                         onRetry = onMicrophonePreferenceRetry,
-                                        onOpen = { onPushToTalkChanged(false) },
+                                        onOpen = { dispatchPtt(false) },
                                     )
                                 },
                             )
@@ -447,6 +594,7 @@ fun MainScreen(
                                 historyError = historyError,
                                 phase = serviceState.status.phase,
                                 onHostChanged = onHostChanged,
+                                onClearIdentityProfile = onClearIdentityProfile,
                                 onPortChanged = onPortChanged,
                                 onNicknameChanged = onNicknameChanged,
                                 onPasswordChanged = onPasswordChanged,
@@ -455,7 +603,42 @@ fun MainScreen(
                                 onConnect = onConnect,
                                 onDisconnect = onDisconnect,
                                 statusText = statusText,
+                                alertMessages = alertMessages,
                                 onOpenBookmarks = openBookmarks,
+                                bookmarks = bookmarks,
+                                onBookmarkSelect = onBookmarkSelect,
+                                guideToBookmarks = expectedRoute == GuideRoute.BOOKMARKS,
+                                revealReady = connectionRevealReady,
+                                moreMenu = {
+                                    Row {
+                                        if (toggleNightModeAction != null) {
+                                            IconButton(
+                                                onClick = toggleNightModeAction,
+                                                enabled = nightModeEnabled && expectedRoute?.menuLabel == null,
+                                            ) {
+                                                AppIcon(
+                                                    icon = if (isDarkTheme) UiIcon.Sun else UiIcon.Moon,
+                                                    contentDescription =
+                                                        stringResource(
+                                                            if (isDarkTheme) {
+                                                                R.string.action_night_mode_off
+                                                            } else {
+                                                                R.string.action_night_mode_on
+                                                            },
+                                                        ),
+                                                    tint = StageInk.copy(alpha = 0.85f),
+                                                )
+                                            }
+                                            Spacer(Modifier.width(2.dp))
+                                        }
+                                        MainScreenMoreMenu(
+                                            openMenuCallback,
+                                            menuActions,
+                                            expectedRoute?.menuLabel,
+                                            onDarkStage = true,
+                                        )
+                                    }
+                                },
                                 actions = connectionActions,
                             )
                         }

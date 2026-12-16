@@ -25,6 +25,7 @@ import io.github.ts3mobile.app.discovery.resolveParticipantChannel
 import io.github.ts3mobile.app.history.ServerHistoryEntry
 import io.github.ts3mobile.app.service.ParticipantAudioSettings
 import io.github.ts3mobile.app.service.TeamSpeakServiceState
+import io.github.ts3mobile.app.service.allowsOfflineActions
 import io.github.ts3mobile.app.settings.MicrophonePreferenceStatus
 import io.github.ts3mobile.app.withSelectedHistoryEntry
 import io.github.ts3mobile.audio.opus.MicrophoneLevel
@@ -104,6 +105,7 @@ internal class UiFixture(connected: Boolean = false) {
     var diagnosticSaves = 0
     var audioMarks = 0
     var repositoryOpens = 0
+    var issueOpens = 0
     var updateChecks = 0
     val microphonePreferenceStatus = mutableStateOf(MicrophonePreferenceStatus.SAVED)
     var microphonePreferenceRetries = 0
@@ -124,6 +126,10 @@ internal class UiFixture(connected: Boolean = false) {
             ServerBookmark,
         ) -> Unit = { bookmarks.value = BookmarkState(BookmarkCodec.save(bookmarks.value.entries, it), loading = false) },
         openOwnAvatar: ((String) -> io.github.ts3mobile.protocol.OwnAvatarControl?)? = null,
+        onOpenBookmarkBackup: (() -> Unit)? = null,
+        revealReady: Boolean = true,
+        showInvite: Boolean = false,
+        onSetTalkPowerRequest: (suspend (Boolean, String) -> io.github.ts3mobile.protocol.ControlOutcome)? = null,
     ) {
         val keyboard = LocalSoftwareKeyboardController.current
         val base = LocalContext.current
@@ -157,6 +163,12 @@ internal class UiFixture(connected: Boolean = false) {
         ) {
             TestVerifiedFileTheme(darkTheme = dark) {
                 MainScreen(
+                    connectionRevealReady = revealReady,
+                    connectionActions = {
+                        if (showInvite) PasteInviteAction(state.value.status.phase.allowsOfflineActions) {}
+                    },
+                    onOpenBookmarkBackup = onOpenBookmarkBackup,
+                    onSetTalkPowerRequest = onSetTalkPowerRequest,
                     openChannelFiles = openChannelFiles,
                     onCheckUpdates = { updateChecks++ },
                     onShareServerInvite = onShareServerInvite,
@@ -295,6 +307,7 @@ internal class UiFixture(connected: Boolean = false) {
                     onPresenceRetry = {},
                     onResolveUserChannel = { id, uid -> resolveParticipantChannel(state.value.snapshot, id, uid) },
                     onOpenRepository = { repositoryOpens++ },
+                    onOpenIssues = { issueOpens++ },
                     onMicrophoneSettingsChanged = { state.value = state.value.copy(microphoneSettings = it) },
                     microphonePreferenceStatus = microphonePreferenceStatus.value,
                     onMicrophonePreferenceCommit = { microphonePreferenceCommits++ },

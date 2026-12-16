@@ -4,7 +4,7 @@ import io.github.ts3mobile.protocol.Ts3Participant
 import kotlin.math.pow
 
 private const val PERCEPTUAL_ATTENUATION_EXPONENT = 5f / 3f
-internal const val MAX_PARTICIPANT_VOLUME_PERCENT = 200
+internal const val MAX_PARTICIPANT_VOLUME_PERCENT = 1000
 
 data class ParticipantAudioSettings(
     val volumePercent: Int = 100,

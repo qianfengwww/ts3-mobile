@@ -33,6 +33,7 @@ internal fun BookmarkDialogs(
     connection: BookmarkConnectionContext? = null,
     onSaveFromConnection: (ServerBookmark, BookmarkChannelSelection) -> Unit = { entry, _ -> onSave(entry) },
     onReset: (() -> Unit)? = null,
+    onOpenBackup: (() -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     var editing by remember { mutableStateOf<ServerBookmark?>(null) }
@@ -81,6 +82,8 @@ internal fun BookmarkDialogs(
                     host = form.host,
                     port = form.port.toIntOrNull() ?: 9987,
                     nickname = form.nickname,
+                    defaultChannelId = form.defaultChannelId,
+                    identityProfileId = form.identityProfileId,
                 )
         },
         onEdit = {
@@ -98,6 +101,7 @@ internal fun BookmarkDialogs(
         },
         onReload = onReload,
         onReset = onReset?.let { { confirmingReset = true } },
+        onOpenBackup = onOpenBackup,
         onDismiss = onDismiss,
         onSaveCurrent =
             connection?.let { active ->
@@ -106,8 +110,13 @@ internal fun BookmarkDialogs(
                     initialSelection = BookmarkChannelSelection(active.connection.token, id)
                     editing =
                         ServerBookmark(
-                            UUID.randomUUID().toString(), name = "", host = active.connection.host,
-                            port = active.connection.port, nickname = active.connection.nickname, defaultChannelId = id,
+                            UUID.randomUUID().toString(),
+                            name = "",
+                            host = active.connection.host,
+                            port = active.connection.port,
+                            nickname = active.connection.nickname,
+                            defaultChannelId = id,
+                            identityProfileId = active.connection.identityProfileId,
                         )
                 }
             },

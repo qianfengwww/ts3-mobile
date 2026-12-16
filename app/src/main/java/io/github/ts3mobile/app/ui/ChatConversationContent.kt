@@ -7,7 +7,7 @@ import androidx.compose.runtime.remember
 import io.github.ts3mobile.app.chat.ChatConversationKey
 import io.github.ts3mobile.app.chat.ChatState
 
-/** Every conversation visit opens directly at the latest message rather than restoring a prior scroll offset. */
+/** Open every chat entry or conversation switch at the latest message instead of restoring old scroll offsets. */
 @Composable
 internal fun ChatConversationContent(
     state: ChatState,
@@ -19,9 +19,10 @@ internal fun ChatConversationContent(
     onSelect: (ChatConversationKey) -> Unit,
     onClose: (ChatConversationKey) -> Unit,
     attachments: ChatAttachmentActions? = null,
+    onPickImage: (() -> Unit)? = null,
 ) {
     key(state.active.id, entryGeneration) {
         val list = remember { LazyListState(firstVisibleItemIndex = latestChatItemIndex(state.messages.size)) }
-        ChatPanel(state, list, onDraft, onSend, { onVisible(state.selected, it) }, onFocus, onSelect, onClose, attachments)
+        ChatPanel(state, list, onDraft, onSend, { onVisible(state.selected, it) }, onFocus, onSelect, onClose, attachments, onPickImage)
     }
 }

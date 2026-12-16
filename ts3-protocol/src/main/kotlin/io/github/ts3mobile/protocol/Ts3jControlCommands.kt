@@ -51,6 +51,22 @@ internal class Ts3jControlCommands(private val commands: Ts3jTextCommands) {
         return commands.execute(command, timeoutMs, canSubmit).toControlOutcome()
     }
 
+    fun updateTalkPowerRequest(
+        request: TalkPowerRequest,
+        timeoutMs: Long,
+        canSubmit: () -> Boolean,
+    ): ControlOutcome {
+        if (!request.valid()) return ControlOutcome(ControlStatus.NOT_SENT)
+        val command =
+            SingleCommand(
+                "clientupdate",
+                ProtocolRole.CLIENT,
+                CommandSingleParameter("client_talk_request", if (request.requested) "1" else "0"),
+                escapedParameter("client_talk_request_msg", if (request.requested) request.message else ""),
+            )
+        return commands.execute(command, timeoutMs, canSubmit).toControlOutcome()
+    }
+
     fun channelInfo(
         channelId: Int,
         timeoutMs: Long,
@@ -82,6 +98,38 @@ internal class Ts3jControlCommands(private val commands: Ts3jTextCommands) {
             ChannelInfoResult(outcome, if (outcome.status == ControlStatus.ACCEPTED) details.get() else null)
         }
     }
+
+    fun clientInfo(
+        clientId: Int,
+        timeoutMs: Long,
+        canSubmit: () -> Boolean,
+    ): ClientInfoResult {
+        if (clientId <= 0) return ClientInfoResult(ControlOutcome(ControlStatus.NOT_SENT))
+        val details = AtomicReference<ClientDetails?>()
+        val outcome =
+            commands.execute(
+                SingleCommand(
+                    "clientinfo",
+                    ProtocolRole.CLIENT,
+                    CommandSingleParameter("clid", clientId.toString()),
+                ),
+                timeoutMs,
+                canSubmit,
+            ) { response ->
+                val rows = response.toList()
+                if (rows.size == 1) {
+                    val values = rows.single().parameters.associate { it.name to it.value }
+                    if (values["clid"] == null || values["clid"]?.toIntOrNull() == clientId) {
+                        details.set(values.toClientDetails(clientId))
+                    }
+                }
+            }.toControlOutcome()
+        return if (outcome.status == ControlStatus.ACCEPTED && details.get() == null) {
+            ClientInfoResult(ControlOutcome(ControlStatus.UNKNOWN))
+        } else {
+            ClientInfoResult(outcome, if (outcome.status == ControlStatus.ACCEPTED) details.get() else null)
+        }
+    }
 }
 
 internal fun Map<String, String>.toChannelDetails(id: Int) =
@@ -98,6 +146,23 @@ internal fun Map<String, String>.toChannelDetails(id: Int) =
                 else -> null
             }
         },
+        get("channel_needed_talk_power")?.toIntOrNull()?.takeIf { it >= 0 },
+    )
+
+internal fun Map<String, String>.toClientDetails(id: Int) =
+    ClientDetails(
+        clientId = id,
+        nickname = get("client_nickname").orEmpty().boundedText(256),
+        version = get("client_version")?.boundedText(256)?.takeIf { it.isNotBlank() },
+        platform = get("client_platform")?.boundedText(128)?.takeIf { it.isNotBlank() },
+        country = get("client_country")?.trim()?.uppercase()?.takeIf { it.length == 2 && it.all { ch -> ch in 'A'..'Z' } },
+        connectedTimeMs = get("connection_connected_time")?.toLongOrNull()?.takeIf { it >= 0L },
+        description = get("client_description")?.boundedText(512)?.takeIf { it.isNotBlank() },
+        away = get("client_away") == "1",
+        awayMessage = get("client_away_message")?.boundedText(256)?.takeIf { it.isNotBlank() },
+        talkPower = get("client_talk_power")?.toIntOrNull(),
+        serverGroupIds = get("client_servergroups").parseGroupIdList(),
+        channelGroupId = get("client_channel_group_id")?.toIntOrNull()?.takeIf { it > 0 },
     )
 
 private fun escapedParameter(

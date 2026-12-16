@@ -58,16 +58,20 @@ class ParticipantAudioControllerTest {
 
         controller.replaceAll(
             mapOf(
-                "uid-peer" to ParticipantAudioSettings(volumePercent = 250, muted = false),
+                "uid-peer" to ParticipantAudioSettings(volumePercent = 1500, muted = false),
+                "uid-boosted" to ParticipantAudioSettings(volumePercent = 250, muted = false),
                 "uid-default" to ParticipantAudioSettings(volumePercent = 100, muted = false),
                 "" to ParticipantAudioSettings(volumePercent = 50, muted = false),
             ),
         )
         assertEquals(
-            mapOf("uid-peer" to ParticipantAudioSettings(volumePercent = 200, muted = false)),
+            mapOf(
+                "uid-peer" to ParticipantAudioSettings(volumePercent = 1000, muted = false),
+                "uid-boosted" to ParticipantAudioSettings(volumePercent = 250, muted = false),
+            ),
             state.value.participantAudioSettings,
         )
-        assertEquals(2f, latestGains[3]!!, 0.0001f)
+        assertEquals(10f, latestGains[3]!!, 0.0001f)
 
         controller.resetAll()
         assertTrue(state.value.participantAudioSettings.isEmpty())

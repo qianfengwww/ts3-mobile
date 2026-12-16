@@ -163,4 +163,14 @@ class ParticipantGainMixerTest {
         val quiet = ParticipantGainMixer.Input(1, ShortArray(120) { 1000 }, 1f)
         assertArrayEquals(ShortArray(120) { 1000 } + ShortArray(360), mixer.mix(listOf(quiet), 480))
     }
+
+    @Test fun boostsQuietSpeakerUpToTenTimesWhileLimitingLoudPeaksCleanly() {
+        val mixer = ParticipantGainMixer()
+        val quiet = ParticipantGainMixer.Input(1, ShortArray(480) { 1_200 }, 10f)
+        assertArrayEquals(ShortArray(480) { 12_000 }, mixer.mix(listOf(quiet), 480))
+
+        val burst = ParticipantGainMixer.Input(1, ShortArray(480) { if (it % 2 == 0) 10_000 else -10_000 }, 10f)
+        val limited = mixer.mix(listOf(burst), 480)
+        assertTrue(limited.all { kotlin.math.abs(it.toInt()) in 1..PcmLimiter.CEILING.toInt() })
+    }
 }

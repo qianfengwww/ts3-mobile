@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import io.github.ts3mobile.app.bookmarks.BookmarkBackupController
 import io.github.ts3mobile.app.bookmarks.BookmarkController
 import io.github.ts3mobile.app.bookmarks.BookmarkVault
 import io.github.ts3mobile.app.bookmarks.ServerBookmark
@@ -16,6 +17,7 @@ import io.github.ts3mobile.app.history.ServerHistoryPrefill
 import io.github.ts3mobile.app.history.successServerHistoryStore
 import io.github.ts3mobile.app.invite.InviteEntry
 import io.github.ts3mobile.app.service.MicrophoneMode
+import io.github.ts3mobile.app.service.VoiceVisit
 import io.github.ts3mobile.app.settings.ConnectionFormEdits
 import io.github.ts3mobile.app.settings.ConnectionSettingsVault
 import io.github.ts3mobile.app.settings.restoreRememberedConnection
@@ -42,6 +44,8 @@ data class ConnectionFormState(
     val password: String = "",
     val submitted: Boolean = false,
     val memoryError: Boolean = false,
+    val identityProfileId: String? = null,
+    val defaultChannelId: Int? = null,
 ) {
     fun toServerConfigOrNull(): ServerConfig? {
         val config =
@@ -66,11 +70,18 @@ internal fun ConnectionFormState.withSelectedHistoryEntry(entry: ServerHistoryEn
         host = entry.host,
         port = entry.port.toString(),
         password = if (switchingEndpoint) "" else password,
+        identityProfileId = if (switchingEndpoint) null else identityProfileId,
+        defaultChannelId = null,
         submitted = false,
     )
 }
 
-internal class ConnectionRequest(val config: ServerConfig, val fromInvite: Boolean, val requireIdle: Boolean)
+internal class ConnectionRequest(
+    val config: ServerConfig,
+    val fromInvite: Boolean,
+    val requireIdle: Boolean,
+    val identityProfileId: String? = null,
+)
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     internal val chatNotificationEntry = ChatNotificationEntry()
@@ -81,9 +92,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         private set
     internal var notificationPermissionResolved = false
     internal var notificationPermissionRequested = false
+    internal var pendingVoiceVisit: VoiceVisit? = null
     internal var pendingMicrophoneMode: MicrophoneMode? = null
     private val bookmarkController = BookmarkController(viewModelScope, BookmarkVault(application))
     val bookmarks = bookmarkController.state
+    internal val bookmarkBackup =
+        BookmarkBackupController(
+            scope = viewModelScope,
+            readBookmarks = bookmarkController::readSnapshot,
+            importBookmarks = bookmarkController::importMerged,
+        )
 
     fun saveBookmark(entry: ServerBookmark) = bookmarkController.save(entry)
 
@@ -101,13 +119,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearDamagedBookmarks() = bookmarkController.clear()
 
-    private var bookmarkChannelId: Int? = null
     private var bookmarkChannelPassword = ""
 
     fun applyBookmark(entry: ServerBookmark) {
-        editedFields = ConnectionFormEdits(true, true, true, true)
+        editedFields = ConnectionFormEdits(true, true, true, true, true)
         connectionFieldsEdited = true
-        bookmarkChannelId = entry.defaultChannelId
         bookmarkChannelPassword = entry.channelPassword
         update { withSelectedBookmark(entry) }
     }
@@ -173,24 +189,42 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setHost(value: String) {
-        bookmarkChannelId = null
-        bookmarkChannelPassword = ""
-        editedFields = editedFields.copy(host = true, password = true)
+        val sameHost = value.trim().equals(mutableForm.value.host.trim(), ignoreCase = true)
+        if (!sameHost) bookmarkChannelPassword = ""
+        editedFields = editedFields.copy(host = true, password = editedFields.password || !sameHost)
         connectionFieldsEdited = true
-        update { copy(host = value, password = if (value == host) password else "", submitted = false) }
+        update {
+            if (value.trim().equals(host.trim(), ignoreCase = true)) {
+                copy(host = value, submitted = false)
+            } else {
+                copy(host = value, password = "", identityProfileId = null, defaultChannelId = null, submitted = false)
+            }
+        }
     }
 
     fun setPort(value: String) {
-        bookmarkChannelId = null
-        bookmarkChannelPassword = ""
-        editedFields = editedFields.copy(port = true, password = true)
+        val digits = value.filter(Char::isDigit)
+        val samePort = digits.toIntOrNull() == mutableForm.value.port.toIntOrNull()
+        if (!samePort) bookmarkChannelPassword = ""
+        editedFields = editedFields.copy(port = true, password = editedFields.password || !samePort)
         connectionFieldsEdited = true
-        update { copy(port = value.filter(Char::isDigit), password = if (value == port) password else "", submitted = false) }
+        update {
+            if (digits.toIntOrNull() == port.toIntOrNull()) {
+                copy(port = digits, submitted = false)
+            } else {
+                copy(port = digits, password = "", identityProfileId = null, defaultChannelId = null, submitted = false)
+            }
+        }
     }
 
     fun setNickname(value: String) {
         editedFields = editedFields.copy(nickname = true)
         update { copy(nickname = value, submitted = false) }
+    }
+
+    fun clearIdentityProfile() {
+        editedFields = editedFields.copy(identityProfile = true)
+        update { copy(identityProfileId = null, submitted = false) }
     }
 
     fun setPassword(value: String) {
@@ -199,7 +233,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun applyHistoryEntry(entry: ServerHistoryEntry) {
-        bookmarkChannelId = null
         bookmarkChannelPassword = ""
         editedFields = editedFields.copy(host = true, port = true, password = true)
         connectionFieldsEdited = true
@@ -221,8 +254,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun submit(): ServerConfig? {
         mutableForm.update { it.copy(submitted = true) }
-        return mutableForm.value.toServerConfigOrNull()?.copy(
-            defaultChannelId = bookmarkChannelId,
+        val current = mutableForm.value
+        return current.toServerConfigOrNull()?.copy(
+            defaultChannelId = current.defaultChannelId,
             channelPassword = bookmarkChannelPassword,
         )
     }
@@ -254,14 +288,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun submitAndRemember(bookmark: ServerBookmark?) {
         if (submitting || pendingConnection != null) return
-        val config = submit() ?: return
         submitting = true
         viewModelScope.launch {
             try {
                 settingsLoaded.await()
+                val config = submit() ?: return@launch
+                val profileId = mutableForm.value.identityProfileId
                 rememberCurrentForm()
                 if (bookmark == null || isCurrentBookmark(bookmark)) {
-                    enqueueConnection(ConnectionRequest(config, fromInvite = false, requireIdle = bookmark != null))
+                    enqueueConnection(
+                        ConnectionRequest(
+                            config = config,
+                            fromInvite = false,
+                            requireIdle = bookmark != null,
+                            identityProfileId = profileId,
+                        ),
+                    )
                 }
             } finally {
                 submitting = false
@@ -303,5 +345,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val prefill = ServerHistoryPrefill.hostAndPort(entries, connectionFieldsEdited) ?: return
         mutableForm.update { it.copy(host = prefill.first, port = prefill.second) }
         if (!mutableForm.value.memoryError) saveRequests.trySend(Unit)
+    }
+
+    override fun onCleared() {
+        bookmarkBackup.close()
+        super.onCleared()
     }
 }

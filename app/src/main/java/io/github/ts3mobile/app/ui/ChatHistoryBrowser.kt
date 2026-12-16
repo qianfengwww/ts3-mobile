@@ -3,6 +3,8 @@ package io.github.ts3mobile.app.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -14,6 +16,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -37,6 +40,7 @@ import io.github.ts3mobile.app.chat.ChatHistoryRoom
 import io.github.ts3mobile.app.chat.ChatHistoryStatus
 import io.github.ts3mobile.app.chat.ChatMessage
 import io.github.ts3mobile.app.chat.ChatMessageKind
+import io.github.ts3mobile.app.identity.IdentityProfileSummary
 import io.github.ts3mobile.app.identity.IdentityReadVersion
 import io.github.ts3mobile.app.identity.IdentitySnapshot
 import io.github.ts3mobile.protocol.TextSendOutcome
@@ -55,6 +59,12 @@ private sealed interface HistoryRead {
     data class Ready(val records: List<ChatHistoryRecord>) : HistoryRead
 }
 
+private data class HistoryIdentityOption(
+    val uid: String,
+    val label: String?,
+)
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ChatHistoryBrowser(
     history: ChatHistoryController,
@@ -62,20 +72,48 @@ internal fun ChatHistoryBrowser(
     identity: IdentityReadVersion,
     readIdentity: suspend () -> IdentitySnapshot,
     onBack: () -> Unit,
+    extraIdentities: List<IdentityProfileSummary> = emptyList(),
 ) {
     val scope = rememberCoroutineScope()
     var refresh by remember { mutableIntStateOf(0) }
-    var result by remember(history, identity, status.generation, refresh) { mutableStateOf<HistoryRead>(HistoryRead.Loading) }
-    var selected by remember(history, identity) { mutableStateOf<ChatHistoryConversation?>(null) }
+    var primaryUid by remember(identity) { mutableStateOf<String?>(null) }
+    var primaryLoaded by remember(identity) { mutableStateOf(false) }
+    var selectedUid by remember(identity) { mutableStateOf<String?>(null) }
+    var result by remember(history, identity, status.generation, refresh, selectedUid) {
+        mutableStateOf<HistoryRead>(HistoryRead.Loading)
+    }
+    var selected by remember(history, identity, selectedUid) { mutableStateOf<ChatHistoryConversation?>(null) }
     var conversationEntryGeneration by remember { mutableIntStateOf(0) }
-    var deleting by remember(history, identity, status.generation) { mutableStateOf<ChatHistoryConversation?>(null) }
-    LaunchedEffect(history, identity, status.generation, status.busy, refresh) {
+    var deleting by remember(history, identity, status.generation, selectedUid) {
+        mutableStateOf<ChatHistoryConversation?>(null)
+    }
+    val options =
+        remember(primaryUid, extraIdentities) {
+            buildList {
+                primaryUid?.let { add(HistoryIdentityOption(it, label = null)) }
+                extraIdentities.forEach { profile ->
+                    if (none { it.uid == profile.uid }) {
+                        add(HistoryIdentityOption(profile.uid, label = profile.name))
+                    }
+                }
+            }
+        }
+    LaunchedEffect(history, identity, status.generation, status.busy, refresh, extraIdentities, selectedUid) {
         if (!status.busy && !identity.changing) {
             result =
                 try {
                     val active = readIdentity()
-                    val uid = active.active?.uid.takeUnless { active.unreadable }
-                    if (uid == null) HistoryRead.NoIdentity else HistoryRead.Ready(history.read(uid))
+                    val resolvedPrimary = active.active?.uid.takeUnless { active.unreadable }
+                    primaryUid = resolvedPrimary
+                    primaryLoaded = true
+                    val availableUids =
+                        buildList {
+                            resolvedPrimary?.let(::add)
+                            extraIdentities.mapTo(this) { it.uid }
+                        }.distinct()
+                    val targetUid = selectedUid?.takeIf { it in availableUids } ?: availableUids.firstOrNull()
+                    if (selectedUid != targetUid) selectedUid = targetUid
+                    if (targetUid == null) HistoryRead.NoIdentity else HistoryRead.Ready(history.read(targetUid))
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
@@ -114,6 +152,31 @@ internal fun ChatHistoryBrowser(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                if (target == null && primaryLoaded && options.size > 1) {
+                    item {
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            options.forEach { option ->
+                                val activeUid = selectedUid ?: options.first().uid
+                                FilterChip(
+                                    selected = option.uid == activeUid,
+                                    onClick = {
+                                        if (selectedUid != option.uid) {
+                                            selected = null
+                                            selectedUid = option.uid
+                                        }
+                                    },
+                                    label = {
+                                        Text(option.label ?: stringResource(R.string.bookmark_identity_default))
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
                 if (status.failed) item { FeatureNotice(UiIcon.Info, stringResource(R.string.chat_history_failed), error = true) }
                 when (val read = result) {
                     HistoryRead.Loading -> item { FeatureNotice(UiIcon.Refresh, stringResource(R.string.chat_history_loading)) }

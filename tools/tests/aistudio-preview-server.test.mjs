@@ -19,6 +19,10 @@ test('inspectApkStatus reports building state when no APK exists', () => {
     const html = renderPreviewHtml(status);
     assert.match(html, /http-equiv="refresh"/);
     assert.doesNotMatch(html, /\/download\/app-debug\.apk/);
+
+    const sourceReadyHtml = renderPreviewHtml(status, { backgroundBuildActive: false });
+    assert.match(sourceReadyHtml, /Android 源码已就绪 · Source Ready/);
+    assert.doesNotMatch(sourceReadyHtml, /http-equiv="refresh"/);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
