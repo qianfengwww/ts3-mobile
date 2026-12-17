@@ -8,14 +8,29 @@
 
 **Use TeamSpeak 3 on Android: join voice channels, exchange messages & images, talk over other apps with floating PTT, manage channel files, and save your usual servers.**
 
-> **Current version: 1.5.0 (versionCode 20, Android 8.0+)**
+> **Personal Modified Fork Notice (个人自用修改版声明)**
+> This repository is a **personal, self-use modified fork** based on upstream [monet4070/ts3-mobile](https://github.com/monet4070/ts3-mobile) (`1.5.0`), redistributed under the [Apache-2.0](LICENSE) license with original copyright and attribution notices preserved. **It is not an official upstream release.**
+> Custom-built APKs from this fork use a different signing key and cannot be installed in-place over official upstream release APKs. Please do not report issues caused by custom fork modifications to the upstream issue tracker.
+
+## Personal Fork Modifications (on top of upstream 1.5.0)
+
+While tracking upstream `1.5.0`, this personal fork includes the following self-use customizations:
+
+- **Desktop-TS3-grade expanded volume gain**: Per-member listening volume range expanded from `200%` up to **`1000%` (`+20.0 dB`, matching Desktop TeamSpeak 3's gain ceiling)**, and microphone input gain expanded up to **`500%` (`+14.0 dB`)**, with a `100%` (`0.0 dB`) unity-centered logarithmic dB slider curve, live `dB` readouts, and `-1 dBFS` soft peak limiting to prevent digital clipping.
+- **Speaker echo cancellation & opt-in System Call Mode**: Added adaptive software speaker echo cancellation (frequency-domain NLMS with double-talk protection) plus an opt-in **System call mode** toggle in Settings & Microphone Settings to invoke Android's hardware voice-call AEC pipeline when using loudspeaker playback.
+- **Chat always opens at the latest message**: Entering the Chat tab, switching conversations, or opening saved local chat history always jumps directly to the newest message instead of restoring a previously scrolled historical position.
+- **Low-glare Night / Dark Mode palette**: Softened dark-mode typography to neutral low-glare gray, replaced bright orange Push-to-Talk surfaces in dark mode (in-app and floating PTT) with muted dark slate and pine green tones, and added a quick Night Mode toggle in the header and More menu.
+
+---
+
+> **Upstream baseline version: 1.5.0 (versionCode 20, Android 8.0+)**
 > Compared with 1.4.0 (code 19), 1.5.0 adds **channel chat image sending & bounded same-server inline image previews**, **member info cards, desktop-style group icons, channel descriptions, talk power requests & optional admin quick actions**, **up to 9 extra local identities with bookmark binding, offline security level upgrades & encrypted `.ts3mbkm` bookmark backups**, **the refreshed Stage UI with customizable channel headers, in-app language switching, Quick Settings Tile & settings search**, and **faster voice entry & channel voice confirmation**.
 > **Note:** After 1.5.0, regular updates will slow down to focus on stability—GitHub [Issues](https://github.com/monet4070/ts3-mobile/issues) and [Pull Requests](https://github.com/monet4070/ts3-mobile/pulls) are warmly welcome.
 > See the [1.5.0 Release Notes](docs/release/1.5.0/RELEASE_NOTES.md), [Changelog](CHANGELOG.md), and [Installation & Upgrades](docs/INSTALLATION.md#english) (public APK downloads follow actual assets published on [GitHub Releases](https://github.com/monet4070/ts3-mobile/releases)).
 
 ## Contents
 
-[What's new in 1.5.0](#whats-new-in-150-vs-140) · [Interface tour](#interface-tour) · [Features](#features) · [Installation](#installation) · [First use](#first-use) · [Interface controls](#interface-controls) · [Voice and audio](#voice-and-audio) · [Channels and users](#channels-and-users) · [Chat and pokes](#chat-and-pokes) · [Files and attachments](#files-and-attachments) · [Server bookmarks](#server-bookmarks) · [Away, background and handoff](#away-background-and-handoff) · [Settings and More menu](#settings-and-the-more-menu) · [Identity backup and restore](#identity-backup-and-restore) · [Offline audio diagnostics](#offline-audio-diagnostics) · [Privacy and limits](#data-privacy-and-limits) · [FAQ](#frequently-asked-questions) · [Build and contribute](#build-and-contribute)
+[Personal fork modifications](#personal-fork-modifications-on-top-of-upstream-150) · [What's new in 1.5.0](#whats-new-in-150-vs-140) · [Interface tour](#interface-tour) · [Features](#features) · [Installation](#installation) · [First use](#first-use) · [Interface controls](#interface-controls) · [Voice and audio](#voice-and-audio) · [Channels and users](#channels-and-users) · [Chat and pokes](#chat-and-pokes) · [Files and attachments](#files-and-attachments) · [Server bookmarks](#server-bookmarks) · [Away, background and handoff](#away-background-and-handoff) · [Settings and More menu](#settings-and-the-more-menu) · [Identity backup and restore](#identity-backup-and-restore) · [Offline audio diagnostics](#offline-audio-diagnostics) · [Privacy and limits](#data-privacy-and-limits) · [FAQ](#frequently-asked-questions) · [Build and contribute](#build-and-contribute)
 
 ---
 
