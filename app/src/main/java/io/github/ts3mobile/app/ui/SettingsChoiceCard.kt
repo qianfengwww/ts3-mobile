@@ -31,9 +31,9 @@ internal fun SettingsChoiceCard(
     title: String,
     selected: Boolean,
     enabled: Boolean = true,
-    subtitle: String? = null,
     preview: @Composable () -> Unit,
     onSelect: () -> Unit,
+    subtitle: String? = null,
 ) {
     val palette = MaterialTheme.colorScheme
     val alpha = if (enabled) 1f else 0.48f

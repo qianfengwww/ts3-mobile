@@ -679,8 +679,6 @@
     <string name="appearance_light_summary">日间模式 · 温暖纸感浅色（默认）</string>
     <string name="appearance_dark_summary">夜间模式 · 柔和低眩光暖暗配色</string>
     <string name="appearance_system_summary">自动跟随系统深色/夜间模式切换</string>
-    <string name="night_mode_title">夜间模式</string>
-    <string name="night_mode_summary">降低夜间与暗光环境下的屏幕眩光</string>
     <string name="action_night_mode_on">开启夜间模式</string>
     <string name="action_night_mode_off">切换为日间浅色模式</string>
     <string name="appearance_loading">正在读取外观设置…</string>

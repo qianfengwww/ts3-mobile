@@ -21,4 +21,18 @@ class MicrophoneSettingsTest {
         MicrophoneSettings(200, gateThresholdDb = -15)
         MicrophoneSettings(MicrophoneSettings.MAX_VOLUME_PERCENT, gateThresholdDb = -15)
     }
+
+    @Test fun fourParameterJavaConstructorRemainsAvailableForUpgradeReflection() {
+        val constructor =
+            MicrophoneSettings::class.java.getConstructor(
+                Int::class.javaPrimitiveType,
+                Boolean::class.javaPrimitiveType,
+                Boolean::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType,
+            )
+        assertEquals(
+            MicrophoneSettings(147, false, false, -28, communicationMode = false),
+            constructor.newInstance(147, false, false, -28),
+        )
+    }
 }

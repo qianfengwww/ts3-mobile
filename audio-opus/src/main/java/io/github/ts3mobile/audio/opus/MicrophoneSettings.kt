@@ -8,6 +8,19 @@ data class MicrophoneSettings(
     val gateThresholdDb: Int = -40,
     val communicationMode: Boolean = false,
 ) {
+    constructor(
+        volumePercent: Int,
+        noiseSuppression: Boolean,
+        echoCancellation: Boolean,
+        gateThresholdDb: Int,
+    ) : this(
+        volumePercent = volumePercent,
+        noiseSuppression = noiseSuppression,
+        echoCancellation = echoCancellation,
+        gateThresholdDb = gateThresholdDb,
+        communicationMode = false,
+    )
+
     init {
         require(volumePercent in 0..MAX_VOLUME_PERCENT)
         require(gateThresholdDb in -60..-15)

@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: 'Release tag (for example v1.3.2)'
+        description: 'Release tag (for example v1.5.0)'
         required: true
-        default: 'v1.3.2'
+        default: 'v1.5.0'
       prerelease:
         description: 'Mark release as prerelease'
         required: false

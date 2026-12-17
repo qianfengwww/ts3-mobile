@@ -50,9 +50,10 @@ internal fun AppearanceScreen(
                         stringResource(mode.label()),
                         selected = mode == state.mode,
                         enabled = choicesEnabled,
-                        subtitle = stringResource(mode.summary()),
                         preview = { ThemeSwatch(mode) },
-                    ) { onSelect(mode) }
+                        onSelect = { onSelect(mode) },
+                        subtitle = stringResource(mode.summary()),
+                    )
                 }
             }
         }
