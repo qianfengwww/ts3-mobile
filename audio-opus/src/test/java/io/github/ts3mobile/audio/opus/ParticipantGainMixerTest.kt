@@ -173,4 +173,32 @@ class ParticipantGainMixerTest {
         val limited = mixer.mix(listOf(burst), 480)
         assertTrue(limited.all { kotlin.math.abs(it.toInt()) in 1..PcmLimiter.CEILING.toInt() })
     }
+
+    @Test fun normalizeParticipantGainsPreservesBoostUpToTenTimesAndClampsOutOfRangeValues() {
+        val normalized =
+            normalizeParticipantGains(
+                mapOf(
+                    1 to 0f,
+                    2 to 0.5f,
+                    3 to 1f,
+                    4 to 2.5f,
+                    5 to 6f,
+                    6 to 10f,
+                    7 to 15f,
+                    8 to -2f,
+                ),
+            )
+        assertEquals(
+            mapOf(
+                1 to 0f,
+                2 to 0.5f,
+                4 to 2.5f,
+                5 to 6f,
+                6 to 10f,
+                7 to 10f,
+                8 to 0f,
+            ),
+            normalized,
+        )
+    }
 }

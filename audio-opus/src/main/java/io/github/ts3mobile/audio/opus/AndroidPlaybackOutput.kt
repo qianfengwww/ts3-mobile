@@ -66,7 +66,7 @@ internal class AndroidPlaybackOutput(
                 )
                 .setBufferSizeInBytes(profile.bufferBytes(minimumBytes))
                 .setTransferMode(AudioTrack.MODE_STREAM)
-                .setPerformanceMode(profile.performanceMode)
+                .setPerformanceMode(communicationPlaybackPerformanceMode(profile, bluetoothCall || voiceCommunication))
                 .build()
         if (track.state != AudioTrack.STATE_INITIALIZED) {
             track.release()
@@ -216,6 +216,11 @@ internal class AndroidPlaybackOutput(
         const val SAMPLE_RATE = 48_000
     }
 }
+
+internal fun communicationPlaybackPerformanceMode(
+    profile: PlaybackOutputProfile,
+    voiceCommunication: Boolean,
+): Int = if (voiceCommunication) AudioTrack.PERFORMANCE_MODE_NONE else profile.performanceMode
 
 internal fun voicePlaybackAudioAttributes(bluetoothCall: Boolean = false): AudioAttributes =
     AudioAttributes.Builder()

@@ -170,7 +170,7 @@ class OpusAudioPlayer internal constructor(
     }
 
     fun replaceParticipantGains(gains: Map<Int, Float>) {
-        val normalized = gains.mapValues { (_, gain) -> gain.coerceIn(0f, 2f) }.filterValues { it != 1f }
+        val normalized = normalizeParticipantGains(gains)
         synchronized(lifecycleLock) {
             if (participantGains == normalized) return
             val previous = participantGains.toMap()
@@ -433,3 +433,6 @@ class OpusAudioPlayer internal constructor(
         const val STOP_JOIN_TIMEOUT_MS = 1_000L
     }
 }
+
+internal fun normalizeParticipantGains(gains: Map<Int, Float>): Map<Int, Float> =
+    gains.mapValues { (_, gain) -> gain.coerceIn(0f, GainEnvelope.MAX_GAIN) }.filterValues { it != 1f }

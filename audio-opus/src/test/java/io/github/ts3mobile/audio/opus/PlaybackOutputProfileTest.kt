@@ -89,4 +89,19 @@ class PlaybackOutputProfileTest {
             )
         }
     }
+
+    @Test fun voiceCommunicationForcesNonFastTrackPerformanceModeForHardwareEchoReference() {
+        assertEquals(
+            AudioTrack.PERFORMANCE_MODE_NONE,
+            communicationPlaybackPerformanceMode(PlaybackOutputProfile.LOW_LATENCY, voiceCommunication = true),
+        )
+        assertEquals(
+            AudioTrack.PERFORMANCE_MODE_LOW_LATENCY,
+            communicationPlaybackPerformanceMode(PlaybackOutputProfile.LOW_LATENCY, voiceCommunication = false),
+        )
+        assertEquals(
+            AudioTrack.PERFORMANCE_MODE_NONE,
+            communicationPlaybackPerformanceMode(PlaybackOutputProfile.BLUETOOTH, voiceCommunication = false),
+        )
+    }
 }

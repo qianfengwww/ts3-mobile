@@ -8,8 +8,8 @@ import java.util.concurrent.atomic.AtomicLong
  *
  * Accepts post-mix, post-limiter 48 kHz mono PCM from [PlaybackTimeline] without heap allocation on
  * the real-time playback worker, mirrors any in-stream hardware silence padding via `firstFrame`
- * continuity, decimates to 16 kHz with a 13-tap anti-aliasing FIR, and retains rendered speaker blocks
- * across natural talkspurt drains so trailing loudspeaker echo and room reverberation are cancelled.
+ * continuity, decimates to 16 kHz with a 13-tap anti-aliasing FIR, and synchronizes capture polling
+ * to actual loudspeaker `presentationNanos` across both `USAGE_MEDIA` and `MODE_IN_COMMUNICATION`.
  */
 class SpeakerEchoReference {
     internal class Sink(val owner: SpeakerEchoReference) : PlaybackReferenceSink {
@@ -35,7 +35,6 @@ class SpeakerEchoReference {
         var sequence = -1L
         var presentationNanos = 0L
         var acceptedAtNanos = 0L
-        var consumedByCapture = true
     }
 
     private val lock = Any()
@@ -79,14 +78,7 @@ class SpeakerEchoReference {
         get() = routeEpochCounter.get()
 
     internal fun setCaptureSubscribed(subscribed: Boolean) {
-        if (captureSubscribed.getAndSet(subscribed) != subscribed && !subscribed) {
-            synchronized(lock) {
-                for (i in 0 until validCount) {
-                    val idx = (headIndex - 1 - i + CAPACITY_BLOCKS) % CAPACITY_BLOCKS
-                    slots[idx].consumedByCapture = true
-                }
-            }
-        }
+        captureSubscribed.set(subscribed)
     }
 
     internal fun updateSelectedOutputRoute(
@@ -100,9 +92,7 @@ class SpeakerEchoReference {
         routeSwitching = switching
         systemCallActive = systemCall
         if (previousKind != kind || switching || previousSystemCall != systemCall) {
-            if (kind.isPersonalOutput()) {
-                activeOutputKind = kind
-            }
+            activeOutputKind = if (kind == AudioRouteKind.SYSTEM) null else kind
             onOutputInterrupted()
             routeEpochCounter.incrementAndGet()
         }
@@ -141,7 +131,6 @@ class SpeakerEchoReference {
     }
 
     internal fun isEchoCoupledRoute(inputDevice: ActualAudioDevice?): Boolean {
-        if (systemCallActive) return false
         if (routeSwitching) return false
         if (selectedOutputKind.isPersonalOutput()) return false
         if (activeOutputKind?.isPersonalOutput() == true) return false
@@ -204,6 +193,7 @@ class SpeakerEchoReference {
 
     internal fun pollForCapture(
         nowNanos: Long,
+        lastConsumedSequence: Long,
         out16k: FloatArray,
         skipSink: ((FloatArray, Float) -> Unit)? = null,
     ): PollResult {
@@ -213,8 +203,9 @@ class SpeakerEchoReference {
             while (validCount > 0) {
                 val idx = (headIndex - validCount + CAPACITY_BLOCKS) % CAPACITY_BLOCKS
                 val slot = slots[idx]
-                if (nowNanos - slot.acceptedAtNanos > MAX_BLOCK_AGE_NANOS) {
-                    slot.consumedByCapture = true
+                val ageFromPresentation = nowNanos - slot.presentationNanos
+                val ageFromAccepted = nowNanos - slot.acceptedAtNanos
+                if (ageFromPresentation > MAX_BLOCK_AGE_NANOS && ageFromAccepted > MAX_BLOCK_AGE_NANOS) {
                     validCount--
                 } else {
                     break
@@ -222,41 +213,49 @@ class SpeakerEchoReference {
             }
             if (validCount == 0) return PollResult.Empty
 
-            var unconsumedCount = 0
-            var firstUnconsumedOffset = -1
             val base = (headIndex - validCount + CAPACITY_BLOCKS) % CAPACITY_BLOCKS
+            var firstDueOffset = -1
+            var dueCount = 0
             for (i in 0 until validCount) {
                 val slot = slots[(base + i) % CAPACITY_BLOCKS]
-                if (!slot.consumedByCapture) {
-                    if (firstUnconsumedOffset < 0) firstUnconsumedOffset = i
-                    unconsumedCount++
+                if (slot.sequence <= lastConsumedSequence) continue
+                if (slot.presentationNanos <= nowNanos + FUTURE_PRESENTATION_SLACK_NANOS) {
+                    if (firstDueOffset < 0) firstDueOffset = i
+                    dueCount++
                 }
             }
-            if (unconsumedCount == 0 || firstUnconsumedOffset < 0) {
+            if (dueCount == 0 || firstDueOffset < 0) {
                 return PollResult.Empty
             }
 
-            var cursor = firstUnconsumedOffset
-            var fastForwarded = 0
-            while (unconsumedCount > MAX_UNCONSUMED_BACKLOG && fastForwarded < MAX_FAST_FORWARD_PER_TICK) {
-                val candidate = slots[(base + cursor) % CAPACITY_BLOCKS]
-                if (nowNanos - candidate.acceptedAtNanos <= STALLED_CAPTURE_AGE_NANOS) break
-                candidate.consumedByCapture = true
-                skipSink?.invoke(candidate.decimated16k, candidate.highBandPower)
-                cursor++
-                unconsumedCount--
-                fastForwarded++
+            var cursor = firstDueOffset
+            val needsImmediateAlignment = lastConsumedSequence <= 0L || dueCount > MAX_JITTER_CUSHION_BLOCKS
+            if (needsImmediateAlignment) {
+                while (dueCount > 1) {
+                    val candidate = slots[(base + cursor) % CAPACITY_BLOCKS]
+                    if (candidate.sequence > lastConsumedSequence &&
+                        candidate.presentationNanos <= nowNanos + FUTURE_PRESENTATION_SLACK_NANOS
+                    ) {
+                        skipSink?.invoke(candidate.decimated16k, candidate.highBandPower)
+                        dueCount--
+                    }
+                    cursor++
+                }
+                while (cursor < validCount) {
+                    val candidate = slots[(base + cursor) % CAPACITY_BLOCKS]
+                    if (candidate.sequence > lastConsumedSequence &&
+                        candidate.presentationNanos <= nowNanos + FUTURE_PRESENTATION_SLACK_NANOS
+                    ) {
+                        break
+                    }
+                    cursor++
+                }
             }
 
             val chosen = slots[(base + cursor) % CAPACITY_BLOCKS]
-            chosen.consumedByCapture = true
             chosen.decimated16k.copyInto(out16k)
-            val delayHintMs =
-                if (nowNanos >= chosen.presentationNanos) {
-                    ((nowNanos - chosen.presentationNanos) / 1_000_000L).toInt().coerceIn(0, MAX_DELAY_HINT_MS)
-                } else {
-                    null
-                }
+            val elapsedSincePresentationMs = ((nowNanos - chosen.presentationNanos).coerceAtLeast(0L) / 1_000_000L).toInt()
+            val delayHintMs = (elapsedSincePresentationMs + DEFAULT_AIR_AND_ADC_DELAY_MS).coerceIn(0, MAX_DELAY_HINT_MS)
             return PollResult.Available(
                 highBandPower = chosen.highBandPower,
                 sequence = chosen.sequence,
@@ -305,7 +304,6 @@ class SpeakerEchoReference {
         slot.sequence = nextSequence++
         slot.presentationNanos = blockPresentationNanos
         slot.acceptedAtNanos = blockAcceptedAtNanos
-        slot.consumedByCapture = false
     }
 
     private fun resetStreamFilterStateLocked() {
@@ -325,7 +323,6 @@ class SpeakerEchoReference {
         dst.sequence = src.sequence
         dst.presentationNanos = src.presentationNanos
         dst.acceptedAtNanos = src.acceptedAtNanos
-        dst.consumedByCapture = src.consumedByCapture
     }
 
     internal sealed interface PollResult {
@@ -346,11 +343,11 @@ class SpeakerEchoReference {
         const val NANOS_PER_SECOND = 1_000_000_000L
         const val PCM16_TO_FLOAT = 1f / 32768f
         const val MAX_BLOCK_AGE_NANOS = 750_000_000L
-        const val STALLED_CAPTURE_AGE_NANOS = 260_000_000L
+        const val FUTURE_PRESENTATION_SLACK_NANOS = 4_000_000L
         const val FLUSH_PLAYED_SLACK_NANOS = 15_000_000L
         const val MAX_IN_STREAM_SILENCE_GAP_SAMPLES = 16 * FRAME_SAMPLES_48K
-        const val MAX_UNCONSUMED_BACKLOG = 28
-        const val MAX_FAST_FORWARD_PER_TICK = 4
+        const val MAX_JITTER_CUSHION_BLOCKS = 5
+        const val DEFAULT_AIR_AND_ADC_DELAY_MS = 20
         const val MAX_DELAY_HINT_MS = 400
     }
 }

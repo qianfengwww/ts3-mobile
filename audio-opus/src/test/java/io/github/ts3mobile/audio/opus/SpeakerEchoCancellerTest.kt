@@ -381,21 +381,326 @@ class SpeakerEchoCancellerTest {
         )
         assertArrayEquals(original, disabledCopy)
 
+        val epochBeforeSystemCall = reference.routeEpoch
         reference.updateSelectedOutputRoute(AudioRouteKind.SPEAKER, switching = false, systemCall = true)
         assertTrue(reference.isSystemCallActive)
-        assertFalse(reference.isEchoCoupledRoute(ActualAudioDevice.BUILTIN_MIC))
-        val systemCallCopy = original.copyOf()
+        assertTrue(reference.routeEpoch > epochBeforeSystemCall)
+        assertTrue(reference.isEchoCoupledRoute(ActualAudioDevice.BUILTIN_MIC))
+
+        reference.updateSelectedOutputRoute(AudioRouteKind.WIRED, switching = false, systemCall = true)
+        assertFalse(reference.isEchoCoupledRoute(ActualAudioDevice.WIRED))
+        val wiredSystemCallCopy = original.copyOf()
         canceller.processInPlace(
-            systemCallCopy,
+            wiredSystemCallCopy,
             echoCancellationEnabled = true,
-            inputDevice = ActualAudioDevice.BUILTIN_MIC,
+            inputDevice = ActualAudioDevice.WIRED,
             nowNanos = 40_000_000L,
         )
-        assertArrayEquals(original, systemCallCopy)
+        assertArrayEquals(original, wiredSystemCallCopy)
 
+        val epochBeforeMediaSpeaker = reference.routeEpoch
         reference.updateSelectedOutputRoute(AudioRouteKind.SPEAKER, switching = false, systemCall = false)
         assertFalse(reference.isSystemCallActive)
+        assertTrue(reference.routeEpoch > epochBeforeMediaSpeaker)
         assertTrue(reference.isEchoCoupledRoute(ActualAudioDevice.BUILTIN_MIC))
+    }
+
+    @Test fun pushToTalkMidPlaybackFastForwardsToPresentationTimeAndSuppressesEchoImmediately() {
+        val reference = SpeakerEchoReference()
+        reference.updateSelectedOutputRoute(AudioRouteKind.SPEAKER, switching = false)
+        reference.updateActiveOutputRoute(AudioRouteKind.SPEAKER)
+        val canceller = SpeakerEchoCanceller(reference)
+        var encodedPackets = 0
+        var currentNanos = 0L
+        var rawPttEnergy = 0.0
+        var cancelledPttEnergy = 0.0
+        var measureWindow = false
+
+        val pipeline =
+            MicrophoneCapturePipeline(
+                denoise = { 0f },
+                encode = {
+                    encodedPackets++
+                    byteArrayOf(1)
+                },
+                stats = CaptureSessionStats(),
+                onConfiguration = {},
+                cancelEcho = { pcm, _ ->
+                    canceller.processInPlace(
+                        pcm = pcm,
+                        echoCancellationEnabled = true,
+                        inputDevice = ActualAudioDevice.BUILTIN_MIC,
+                        nowNanos = currentNanos,
+                    )
+                    if (measureWindow) {
+                        cancelledPttEnergy += energy(pcm)
+                    }
+                },
+            )
+        val options =
+            MicrophoneProcessingOptions(
+                settings =
+                    MicrophoneSettings(
+                        volumePercent = 175,
+                        gateThresholdDb = -42,
+                        noiseSuppression = false,
+                        echoCancellation = true,
+                    ),
+                volumeGate = true,
+            )
+
+        val totalFrames = 96
+        val farStream = FloatArray(totalFrames * 480)
+        for (frameIdx in 0 until 86) {
+            val env = if (frameIdx % 20 in 0..15) 0.58f else 0.08f
+            for (i in 0 until 480) {
+                val n = frameIdx * 480 + i
+                val t = n / 48_000.0
+                val raw =
+                    0.46 * sin(2 * PI * 230.0 * t) +
+                        0.32 * sin(2 * PI * 640.0 * t + 0.5) +
+                        0.21 * sin(2 * PI * 1580.0 * t + 1.0)
+                farStream[n] = (env * raw).toFloat()
+            }
+        }
+
+        val acousticDelaySamples = 65 * 48
+        val micStream = ShortArray(totalFrames * 480)
+        for (n in micStream.indices) {
+            var acc = 0.0
+            val d0 = n - acousticDelaySamples
+            if (d0 >= 0) acc += 0.55 * tanh(2.3 * farStream[d0])
+            val d1 = n - (acousticDelaySamples + 240)
+            if (d1 >= 0) acc += 0.20 * farStream[d1]
+            micStream[n] = (acc * 32767.0).roundToInt().coerceIn(-32768, 32767).toShort()
+        }
+
+        var writeCursor = 0
+        reference.start()
+        for (frameIdx in 0 until totalFrames) {
+            currentNanos = frameIdx * 10_000_000L
+            if (frameIdx == 0) {
+                while (writeCursor < 8) {
+                    submit20ms(
+                        reference,
+                        farStream,
+                        writeCursor,
+                        writeCursor * 480L,
+                        currentNanos,
+                        backlogFrames = writeCursor * 480L,
+                    )
+                    writeCursor += 2
+                }
+            } else if (frameIdx in 2..84 step 2 && writeCursor < 86) {
+                val backlog = (writeCursor - frameIdx) * 480L
+                submit20ms(reference, farStream, writeCursor, writeCursor * 480L, currentNanos, backlogFrames = backlog)
+                writeCursor += 2
+            } else if (frameIdx == 86) {
+                reference.discard()
+            }
+
+            if (frameIdx == 60) {
+                canceller.reset()
+            }
+            val pttHeld = frameIdx in 42..59 || frameIdx in 64..92
+            if (pttHeld) {
+                val micFrame = micStream.copyOfRange(frameIdx * 480, (frameIdx + 1) * 480)
+                measureWindow = frameIdx in 44..59 || frameIdx in 66..88
+                if (measureWindow) {
+                    rawPttEnergy += energy(micFrame)
+                }
+                pipeline.process(micFrame, options, revision = 0L)
+                assertFalse("PTT mid-playback echo opened VolumeGate at frame $frameIdx", pipeline.isSpeaking)
+            }
+        }
+
+        val attenuationDb = 10.0 * log10((rawPttEnergy + 1e-9) / (cancelledPttEnergy + 1e-9))
+        assertTrue("Expected >= 35 dB echo attenuation immediately upon PTT press, got $attenuationDb dB", attenuationDb >= 35.0)
+        assertTrue("Expected zero transmitted echo packets across PTT presses, got $encodedPackets", encodedPackets == 0)
+    }
+
+    @Test fun systemCallCascadedResidualEchoAndSmartPaIntermodulationStaySuppressedAtHighMicGain() {
+        val reference = SpeakerEchoReference()
+        reference.updateSelectedOutputRoute(AudioRouteKind.SPEAKER, switching = false, systemCall = true)
+        reference.updateActiveOutputRoute(AudioRouteKind.SPEAKER)
+        val canceller = SpeakerEchoCanceller(reference)
+        var encodedPackets = 0
+        var currentNanos = 0L
+        var rawResidualEnergy = 0.0
+        var cancelledResidualEnergy = 0.0
+        var currentFrame = 0
+
+        val pipeline =
+            MicrophoneCapturePipeline(
+                denoise = { 0f },
+                encode = {
+                    encodedPackets++
+                    byteArrayOf(1)
+                },
+                stats = CaptureSessionStats(),
+                onConfiguration = {},
+                cancelEcho = { pcm, _ ->
+                    canceller.processInPlace(
+                        pcm = pcm,
+                        echoCancellationEnabled = true,
+                        inputDevice = ActualAudioDevice.BUILTIN_MIC,
+                        nowNanos = currentNanos,
+                    )
+                    if (currentFrame >= 25) {
+                        cancelledResidualEnergy += energy(pcm)
+                    }
+                },
+            )
+        val options =
+            MicrophoneProcessingOptions(
+                settings =
+                    MicrophoneSettings(
+                        volumePercent = 200,
+                        gateThresholdDb = -42,
+                        noiseSuppression = false,
+                        echoCancellation = true,
+                        communicationMode = true,
+                    ),
+                volumeGate = true,
+            )
+
+        val totalFrames = 115
+        val farStream = FloatArray(totalFrames * 480)
+        for (frameIdx in 0 until 90) {
+            val env = if (frameIdx % 22 in 0..16) 0.62f else 0.05f
+            for (i in 0 until 480) {
+                val n = frameIdx * 480 + i
+                val t = n / 48_000.0
+                val raw =
+                    0.52 * sin(2 * PI * 410.0 * t) +
+                        0.44 * sin(2 * PI * 930.0 * t + 0.3) +
+                        0.18 * sin(2 * PI * 2150.0 * t + 0.8)
+                farStream[n] = (env * raw).toFloat()
+            }
+        }
+
+        val delaySamples = 50 * 48
+        val lateTailSamples = 105 * 48
+        val micResidualStream = ShortArray(totalFrames * 480)
+        for (n in micResidualStream.indices) {
+            var acc = 0.0
+            val d0 = n - delaySamples
+            if (d0 >= 0) {
+                val x = farStream[d0].toDouble()
+                val compressed = tanh(3.2 * x)
+                // Simulate hardware HAL AEC removing most direct linear echo while leaving SmartPA IMD + shell Distortion
+                acc += 0.09 * x + 0.34 * (compressed - 0.85 * x) + 0.18 * compressed * compressed * (if (x >= 0.0) 1.0 else -1.0)
+            }
+            val dLate = n - lateTailSamples
+            if (dLate >= 0) {
+                acc += 0.14 * farStream[dLate]
+            }
+            micResidualStream[n] = (acc * 32767.0).roundToInt().coerceIn(-32768, 32767).toShort()
+        }
+
+        reference.start()
+        for (frameIdx in 0 until totalFrames) {
+            currentFrame = frameIdx
+            currentNanos = frameIdx * 10_000_000L
+            if (frameIdx < 90 && frameIdx % 2 == 0) {
+                submit20ms(reference, farStream, frameIdx, frameIdx * 480L, currentNanos, backlogFrames = 20 * 48L)
+            } else if (frameIdx == 90) {
+                reference.discard()
+            }
+            val micFrame = micResidualStream.copyOfRange(frameIdx * 480, (frameIdx + 1) * 480)
+            if (frameIdx >= 25) {
+                rawResidualEnergy += energy(micFrame)
+            }
+            pipeline.process(micFrame, options, revision = 0L)
+            assertFalse("System Call residual SmartPA echo opened VolumeGate at frame $frameIdx", pipeline.isSpeaking)
+        }
+
+        val attenuationDb = 10.0 * log10((rawResidualEnergy + 1e-9) / (cancelledResidualEnergy + 1e-9))
+        assertTrue("Expected >= 35 dB cascaded residual suppression in System Call mode, got $attenuationDb dB", attenuationDb >= 35.0)
+        assertTrue("Expected zero transmitted residual echo packets in System Call mode, got $encodedPackets", encodedPackets == 0)
+
+        // Also verify double-talk speech is preserved when hardware AEC already attenuates echo by ~26 dB
+        canceller.reset()
+        reference.start()
+        var nearRefEnergy = 0.0
+        var nearOutEnergy = 0.0
+        val delayedNear = Array(80) { ShortArray(480) }
+        for (frameIdx in 0 until 80) {
+            val now = (200 + frameIdx) * 10_000_000L
+            if (frameIdx % 2 == 0) {
+                submit20ms(reference, farStream, frameIdx, frameIdx * 480L, now, backlogFrames = 20 * 48L)
+            }
+            val micFrame = ShortArray(480)
+            for (i in 0 until 480) {
+                val n = frameIdx * 480 + i
+                val t = n / 48_000.0
+                val attenuatedHwEcho = if (n >= delaySamples) 0.05f * farStream[n - delaySamples] else 0f
+                val near =
+                    if (frameIdx >= 30) {
+                        (
+                            0.42 * sin(2 * PI * 310.0 * t + 0.2) +
+                                0.26 * sin(2 * PI * 1180.0 * t + 0.7) +
+                                0.16 * sin(2 * PI * 2460.0 * t + 1.1)
+                        ).toFloat()
+                    } else {
+                        0f
+                    }
+                micFrame[i] = ((attenuatedHwEcho + near) * 32767f).roundToInt().coerceIn(-32768, 32767).toShort()
+                delayedNear[frameIdx][i] = (near * 32767f).roundToInt().coerceIn(-32768, 32767).toShort()
+            }
+            canceller.processInPlace(micFrame, echoCancellationEnabled = true, inputDevice = ActualAudioDevice.BUILTIN_MIC, nowNanos = now)
+            if (frameIdx in 35..75) {
+                nearRefEnergy += energy(delayedNear[frameIdx - 1])
+                nearOutEnergy += energy(micFrame)
+            }
+        }
+        assertTrue(
+            "System Call cascaded AEC over-suppressed near-end double-talk ($nearOutEnergy vs $nearRefEnergy)",
+            nearOutEnergy >= 0.45 * nearRefEnergy,
+        )
+    }
+
+    @Test fun platformAecPolicyEnablesHardwareAecInSystemCallAndBluetoothModesOnlyWhenAppropriate() {
+        assertFalse(
+            shouldEnablePlatformAec(
+                echoCancellation = true,
+                systemCallActive = false,
+                bluetoothCallInput = false,
+                useSoftwareSpeakerAec = true,
+            ),
+        )
+        assertTrue(
+            shouldEnablePlatformAec(
+                echoCancellation = true,
+                systemCallActive = true,
+                bluetoothCallInput = false,
+                useSoftwareSpeakerAec = true,
+            ),
+        )
+        assertTrue(
+            shouldEnablePlatformAec(
+                echoCancellation = true,
+                systemCallActive = false,
+                bluetoothCallInput = true,
+                useSoftwareSpeakerAec = false,
+            ),
+        )
+        assertTrue(
+            shouldEnablePlatformAec(
+                echoCancellation = true,
+                systemCallActive = false,
+                bluetoothCallInput = false,
+                useSoftwareSpeakerAec = false,
+            ),
+        )
+        assertFalse(
+            shouldEnablePlatformAec(
+                echoCancellation = false,
+                systemCallActive = true,
+                bluetoothCallInput = true,
+                useSoftwareSpeakerAec = false,
+            ),
+        )
     }
 
     private fun submit20ms(

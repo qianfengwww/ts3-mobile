@@ -720,11 +720,13 @@ internal class TeamSpeakService : Service(), ConnectionCoordinatorHost {
         }
         audioPlayer.updateRouting(routing, output)
         val input = audioRouter.preferredInputDevice()
-        captureRoutes.update(routing.selectedRouteId, input?.id, routing.systemCall)?.let { change ->
+        captureRoutes.update(routing.selectedRouteId, input?.id, routing.systemCall, routing.switching)?.let { change ->
             val call = routing.selectedRoute.bluetoothCall
             val bluetoothMedia = output?.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || routing.selectedRoute.leAudio
             microphoneController.setInputRoute(input, call, bluetoothMedia)
-            if (!change.inputChanged && call == mutableState.value.audioRouting.selectedRoute.bluetoothCall) {
+            if (change.systemCallChanged) {
+                microphoneController.onSystemCallRouteChanged()
+            } else if (!change.inputChanged && call == mutableState.value.audioRouting.selectedRoute.bluetoothCall) {
                 microphoneController.invalidateRouting()
             }
             mainHandler.post { if (!destroyed) microphoneTrial.inputChanged() }

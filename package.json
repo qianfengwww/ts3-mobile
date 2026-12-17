@@ -1,0 +1,14 @@
+{
+  "name": "ts3-mobile-preview",
+  "version": "1.5.0",
+  "private": true,
+  "type": "module",
+  "description": "Preview status and APK download server for the TS3 Mobile native Android project.",
+  "scripts": {
+    "dev": "node tools/aistudio-preview-server.mjs",
+    "start": "node tools/aistudio-preview-server.mjs",
+    "build": "node --check tools/aistudio-preview-server.mjs && node --test tools/tests/aistudio-preview-server.test.mjs",
+    "lint": "node --check tools/aistudio-preview-server.mjs && node --check tools/check-identity-backup-vector.mjs",
+    "test": "node --test tools/tests/aistudio-preview-server.test.mjs"
+  }
+}

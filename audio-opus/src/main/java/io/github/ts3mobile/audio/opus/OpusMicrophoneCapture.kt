@@ -167,13 +167,20 @@ class OpusMicrophoneCapture private constructor(
                     echoReference != null &&
                         options.settings.echoCancellation &&
                         echoReference.isEchoCoupledRoute(actualAudioDevice(preferredDevice?.type))
+                val enablePlatformAec =
+                    shouldEnablePlatformAec(
+                        echoCancellation = options.settings.echoCancellation,
+                        systemCallActive = echoReference?.isSystemCallActive == true || options.settings.communicationMode,
+                        bluetoothCallInput = bluetoothCallInput,
+                        useSoftwareSpeakerAec = softwareSpeakerAec,
+                    )
                 val captureResources =
                     CaptureResources.create(
                         preferred = preferredDevice,
                         settings = options.settings,
                         encodeAudio = encodeAudio,
                         audioSource = source,
-                        enablePlatformAec = options.settings.echoCancellation && !softwareSpeakerAec,
+                        enablePlatformAec = enablePlatformAec,
                     )
                 val newControl = MicrophoneCaptureControl(captureGeneration.incrementAndGet(), voiceAvailability::signal)
                 val routingListener =
@@ -298,7 +305,14 @@ class OpusMicrophoneCapture private constructor(
                     val inputDevice = actualAudioDevice(captureControl.routedDeviceType)
                     val useSoftwareAec = echoCanceller?.isActiveForRoute(settings.echoCancellation, inputDevice) == true
                     if (!useSoftwareAec) echoCanceller?.reset()
-                    audioEffects.configure(settings.echoCancellation && !useSoftwareAec)
+                    audioEffects.configure(
+                        shouldEnablePlatformAec(
+                            echoCancellation = settings.echoCancellation,
+                            systemCallActive = echoReference?.isSystemCallActive == true || settings.communicationMode,
+                            bluetoothCallInput = bluetoothCallInput,
+                            useSoftwareSpeakerAec = useSoftwareAec,
+                        ),
+                    )
                     captureControl.echoState = resolveEchoState(settings, inputDevice, audioEffects)
                 },
                 cancelEcho =
@@ -423,16 +437,9 @@ class OpusMicrophoneCapture private constructor(
         inputDevice: ActualAudioDevice?,
         audioEffects: MicrophoneAudioEffects,
     ): EchoCancellationState {
-        if (echoReference?.isSystemCallActive == true) {
-            if (!settings.echoCancellation) return EchoCancellationState.DISABLED
-            return if (audioEffects.echoState == EchoCancellationState.FAILED) {
-                EchoCancellationState.FAILED
-            } else {
-                EchoCancellationState.ENABLED
-            }
-        }
+        if (!settings.echoCancellation) return EchoCancellationState.DISABLED
         if (echoReference != null && echoReference.isEchoCoupledRoute(inputDevice)) {
-            return if (settings.echoCancellation) EchoCancellationState.ENABLED else EchoCancellationState.DISABLED
+            return EchoCancellationState.ENABLED
         }
         return audioEffects.echoState
     }
@@ -485,3 +492,10 @@ class OpusMicrophoneCapture private constructor(
             OpusMicrophoneCapture(context, onFailure = {}, onStateChanged = {}, encodeAudio = false)
     }
 }
+
+internal fun shouldEnablePlatformAec(
+    echoCancellation: Boolean,
+    systemCallActive: Boolean,
+    bluetoothCallInput: Boolean,
+    useSoftwareSpeakerAec: Boolean,
+): Boolean = echoCancellation && (systemCallActive || bluetoothCallInput || !useSoftwareSpeakerAec)

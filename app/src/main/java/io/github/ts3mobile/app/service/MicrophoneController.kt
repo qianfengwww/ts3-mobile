@@ -143,12 +143,19 @@ internal class MicrophoneController(
         state.update { it.copy(microphoneSettings = settings) }
         val captureMode = floating.capture?.mode ?: state.value.microphoneMode
         microphone.configure(settings, captureMode == MicrophoneMode.VOLUME_GATE)
-        if (callModeChanged && microphone.isCapturing) {
-            scope.launch(captureDispatcher) {
-                transmitMutex.withLock {
-                    if (!closed.get() && microphone.isCapturing) {
-                        if (stopSafely() && shouldCapture()) reconcile()
-                    }
+        if (callModeChanged) restartCaptureIfActive()
+    }
+
+    fun onSystemCallRouteChanged() {
+        restartCaptureIfActive()
+    }
+
+    private fun restartCaptureIfActive() {
+        if (!microphone.isCapturing) return
+        scope.launch(captureDispatcher) {
+            transmitMutex.withLock {
+                if (!closed.get() && microphone.isCapturing) {
+                    if (stopSafely() && shouldCapture()) reconcile()
                 }
             }
         }
