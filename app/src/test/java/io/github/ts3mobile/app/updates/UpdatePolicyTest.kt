@@ -36,12 +36,12 @@ class UpdatePolicyTest {
         assertTrue(isOfficialReleasePage("$RELEASES_PAGE_URL/tag/v1.0.0"))
         assertTrue(isOfficialReleaseAsset("$RELEASES_PAGE_URL/download/v1.0.0/app.apk", "v1.0.0", "app.apk"))
         for (url in listOf(
-            "http://github.com/monet4070/ts3-mobile/releases/tag/v1.0.0",
-            "https://github.com.example.com/monet4070/ts3-mobile/releases/tag/v1.0.0",
-            "https://someone@github.com/monet4070/ts3-mobile/releases/tag/v1.0.0",
+            "http://github.com/$UPDATE_REPOSITORY/releases/tag/v1.0.0",
+            "https://github.com.example.com/$UPDATE_REPOSITORY/releases/tag/v1.0.0",
+            "https://someone@github.com/$UPDATE_REPOSITORY/releases/tag/v1.0.0",
             "https://github.com/another/repository/releases/tag/v1.0.0",
             "$RELEASES_PAGE_URL/tag/v1.0.0#fragment",
-            "https://github.com:8443/monet4070/ts3-mobile/releases/tag/v1.0.0",
+            "https://github.com:8443/$UPDATE_REPOSITORY/releases/tag/v1.0.0",
         )) assertFalse(url, isOfficialReleasePage(url))
         assertFalse(isOfficialReleaseAsset("$RELEASES_PAGE_URL/download/v1.0.0/other.apk", "v1.0.0", "app.apk"))
         assertFalse(isOfficialReleaseAsset("$RELEASES_PAGE_URL/download/v1.0.0/app.apk", "../v1.0.0", "app.apk"))
@@ -51,7 +51,37 @@ class UpdatePolicyTest {
         assertTrue(isTrustedUpdateRedirect("https://release-assets.githubusercontent.com/asset?token=synthetic"))
         assertFalse(isTrustedUpdateRedirect("http://release-assets.githubusercontent.com/asset"))
         assertFalse(isTrustedUpdateRedirect("https://example.com/asset"))
-        assertFalse(isTrustedUpdateRedirect("https://github.com/monet4070/ts3-mobile/releases/download/../other"))
+        assertFalse(isTrustedUpdateRedirect("https://github.com/$UPDATE_REPOSITORY/releases/download/../other"))
+    }
+
+    @Test fun customForkRepositoryAcceptsOwnReleasesAndRejectsCrossRepositoryAssets() {
+        val fork = "qianfengwww/ts3-mobile"
+        assertTrue(isOfficialReleasePage("https://github.com/$fork/releases", fork))
+        assertTrue(isOfficialReleasePage("https://github.com/$fork/releases/tag/v1.5.0", fork))
+        assertTrue(
+            isOfficialReleaseAsset(
+                "https://github.com/$fork/releases/download/v1.5.0/ts3-mobile-1.5.0-release.apk",
+                "v1.5.0",
+                "ts3-mobile-1.5.0-release.apk",
+                fork,
+            ),
+        )
+        assertTrue(
+            isTrustedUpdateRedirect(
+                "https://api.github.com/repos/$fork/releases/latest",
+                fork,
+            ),
+        )
+        assertFalse(isOfficialReleasePage("https://github.com/monet4070/ts3-mobile/releases/tag/v1.5.0", fork))
+        assertFalse(
+            isOfficialReleaseAsset(
+                "https://github.com/monet4070/ts3-mobile/releases/download/v1.5.0/ts3-mobile-1.5.0-release.apk",
+                "v1.5.0",
+                "ts3-mobile-1.5.0-release.apk",
+                fork,
+            ),
+        )
+        assertFalse(isOfficialReleasePage("https://github.com/../ts3-mobile/releases", "../ts3-mobile"))
     }
 }
 

@@ -10,6 +10,10 @@ on:
         description: 'Release tag (for example v1.5.0)'
         required: true
         default: 'v1.5.0'
+      version_code:
+        description: 'Optional Android versionCode override (leave blank to auto-increment)'
+        required: false
+        default: ''
       prerelease:
         description: 'Mark release as prerelease'
         required: false
@@ -55,9 +59,36 @@ jobs:
         with:
           cache-read-only: false
 
+      - name: Resolve release version metadata
+        id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag_name }}
+          INPUT_VERSION_CODE: ${{ inputs.version_code }}
+          RUN_NUMBER: ${{ github.run_number }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="${INPUT_TAG:-${GITHUB_REF_NAME}}"
+          version="${tag#v}"
+          if [[ -n "${INPUT_VERSION_CODE}" ]]; then
+            if [[ ! "${INPUT_VERSION_CODE}" =~ ^[1-9][0-9]{0,8}$ ]]; then
+              echo "::error::version_code must be a positive integer, got '${INPUT_VERSION_CODE}'." >&2
+              exit 1
+            fi
+            version_code="${INPUT_VERSION_CODE}"
+          else
+            version_code="$(( 20000 + RUN_NUMBER ))"
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "version_code=$version_code" >> "$GITHUB_OUTPUT"
+
       - name: Verify unit tests and assemble Release APK
         run: >-
           ./gradlew
+          -PreleaseVersionCode=${{ steps.meta.outputs.version_code }}
+          -PreleaseVersionName=${{ steps.meta.outputs.version }}
+          -PupdateRepository=${{ github.repository }}
           quality
           :ts3-protocol:test
           :audio-opus:testDebugUnitTest
@@ -69,7 +100,8 @@ jobs:
 
       - name: Align, sign, and generate release metadata
         env:
-          INPUT_TAG: ${{ inputs.tag_name }}
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+          RELEASE_VERSION: ${{ steps.meta.outputs.version }}
           SIGNING_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
           SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
           SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
@@ -77,25 +109,38 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          tag="${INPUT_TAG:-${GITHUB_REF_NAME}}"
-          version="${tag#v}"
+          tag="${RELEASE_TAG}"
+          version="${RELEASE_VERSION}"
           release_dir="$RUNNER_TEMP/release-out"
           mkdir -p "$release_dir"
 
           keystore="$RUNNER_TEMP/release-signing.keystore"
-          if [[ -n "${SIGNING_KEYSTORE_BASE64}" ]]; then
-            printf '%s' "${SIGNING_KEYSTORE_BASE64}" | base64 --decode > "$keystore"
-            ks_pass="${SIGNING_STORE_PASSWORD}"
-            key_alias="${SIGNING_KEY_ALIAS}"
-            key_pass="${SIGNING_KEY_PASSWORD:-${SIGNING_STORE_PASSWORD}}"
+          cleaned_b64="$(printf '%s' "${SIGNING_KEYSTORE_BASE64}" | tr -d '[:space:]')"
+          if [[ -n "$cleaned_b64" ]]; then
+            printf '%s' "$cleaned_b64" | base64 --decode > "$keystore"
+            ks_pass="${SIGNING_STORE_PASSWORD:-android}"
+            if [[ -n "${SIGNING_KEY_ALIAS}" ]]; then
+              key_alias="${SIGNING_KEY_ALIAS}"
+            else
+              key_alias="$(
+                keytool -J-Duser.language=en -J-Duser.country=US -list -v \
+                  -keystore "$keystore" \
+                  -storepass "$ks_pass" | awk -F': ' '/^Alias name:/ { gsub(/^[[:space:]]+|[[:space:]]+$/, "", $2); print $2; exit }'
+              )"
+              key_alias="${key_alias:-release}"
+            fi
+            key_pass="${SIGNING_KEY_PASSWORD:-$ks_pass}"
+            signing_mode="persistent"
             apk_name="ts3-mobile-${version}-release.apk"
           elif [[ -f debug.keystore.base64 ]]; then
-            base64 --decode debug.keystore.base64 > "$keystore"
+            tr -d '[:space:]' < debug.keystore.base64 | base64 --decode > "$keystore"
             ks_pass="android"
             key_alias="androiddebugkey"
             key_pass="android"
+            signing_mode="persistent-file"
             apk_name="ts3-mobile-${version}-release.apk"
           else
+            echo "::warning::SIGNING_KEYSTORE_BASE64 secret is not configured. Using a one-time temporary signing key; configure SIGNING_KEYSTORE_BASE64 in repository Actions secrets to enable in-place signed updates without uninstalling."
             keytool -genkeypair -v \
               -keystore "$keystore" \
               -storepass android \
@@ -108,6 +153,7 @@ jobs:
             ks_pass="android"
             key_alias="androiddebugkey"
             key_pass="android"
+            signing_mode="ephemeral"
             apk_name="ts3-mobile-${version}-release.apk"
           fi
 
@@ -128,7 +174,7 @@ jobs:
           "$build_tools/apksigner" verify --verbose --print-certs "$signed_apk"
           "$build_tools/zipalign" -c -P 16 4 "$signed_apk"
 
-          RELEASE_DIR="$release_dir" APK_FILE="$apk_name" BUILD_TOOLS="$build_tools" RELEASE_TAG="$tag" python3 - <<'PY'
+          RELEASE_DIR="$release_dir" APK_FILE="$apk_name" BUILD_TOOLS="$build_tools" RELEASE_TAG="$tag" SIGNING_MODE="$signing_mode" UPDATE_REPO="${GITHUB_REPOSITORY}" python3 - <<'PY'
           import hashlib
           import json
           import os
@@ -177,6 +223,32 @@ jobs:
           checksums.write_text(
               "".join(f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n" for p in [apk, buildinfo])
           )
+
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_path:
+              signing_mode = os.environ.get("SIGNING_MODE", "ephemeral")
+              update_repo = os.environ.get("UPDATE_REPO", "")
+              mode_label = (
+                  "固定签名（支持免卸载直接覆盖安装与应用内更新）"
+                  if signing_mode.startswith("persistent")
+                  else "临时一次性签名（未配置 SIGNING_KEYSTORE_BASE64，下次构建无法直接覆盖安装）"
+              )
+              lines = [
+                  f"### Release APK 构建与签名摘要 (`{os.environ['RELEASE_TAG']}`)",
+                  "",
+                  f"- **APK 文件**: `{apk.name}`",
+                  f"- **版本信息**: `versionName={version}` / `versionCode={code}`",
+                  f"- **应用内更新源**: `{update_repo}` (`设置 -> 关于与更新 -> 检查更新`)",
+                  f"- **签名模式**: {mode_label}",
+                  f"- **签名证书 SHA-256**: `{cert_sha}`",
+              ]
+              if not signing_mode.startswith("persistent"):
+                  lines.extend([
+                      "",
+                      "> **提示**：当前仓库尚未添加 `SIGNING_KEYSTORE_BASE64` Actions Secret。请使用 `python3 tools/generate_signing_keystore.py` 或预览页的一键生成工具生成专属签名，并粘贴到仓库 **Settings → Secrets and variables → Actions → New repository secret**（名称填 `SIGNING_KEYSTORE_BASE64`），后续每次发版即可直接覆盖安装并保留全部身份与收藏数据。",
+                  ])
+              with open(summary_path, "a", encoding="utf-8") as handle:
+                  handle.write("\n".join(lines) + "\n")
           PY
 
           echo "tag=$tag" >> "$GITHUB_OUTPUT"

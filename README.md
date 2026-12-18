@@ -16,10 +16,17 @@
 
 While tracking upstream `1.5.0`, this personal fork includes the following self-use customizations:
 
+- **Persistent release signing & in-app fork updates**: `.github/workflows/release.yml` supports one-secret (`SIGNING_KEYSTORE_BASE64`) persistent PKCS#12 signing, monotonic `versionCode` auto-incrementing across runs, and automatic binding of **Settings → About and updates → Check for updates** to the fork's own GitHub Releases so every subsequent release upgrades cleanly in-place without uninstalling or losing saved data.
 - **Desktop-TS3-grade expanded volume gain**: Per-member listening volume range expanded from `200%` up to **`1000%` (`+20.0 dB`, matching Desktop TeamSpeak 3's gain ceiling)**, and microphone input gain expanded up to **`500%` (`+14.0 dB`)**, with a `100%` (`0.0 dB`) unity-centered logarithmic dB slider curve, live `dB` readouts, and `-1 dBFS` soft peak limiting to prevent digital clipping.
-- **Speaker echo cancellation & opt-in System Call Mode**: Added adaptive software speaker echo cancellation (frequency-domain NLMS with double-talk protection) plus an opt-in **System call mode** toggle in Settings & Microphone Settings to invoke Android's hardware voice-call AEC pipeline when using loudspeaker playback.
+- **Speaker echo cancellation & opt-in System Call Mode**: Added adaptive software speaker echo cancellation (frequency-domain NLMS with double-talk protection) plus an opt-in **System call mode** toggle in Settings & Microphone Settings that activates Android's hardware voice-call stream/speakerphone AEC alongside software echo suppression.
 - **Chat always opens at the latest message**: Entering the Chat tab, switching conversations, or opening saved local chat history always jumps directly to the newest message instead of restoring a previously scrolled historical position.
 - **Low-glare Night / Dark Mode palette**: Softened dark-mode typography to neutral low-glare gray, replaced bright orange Push-to-Talk surfaces in dark mode (in-app and floating PTT) with muted dark slate and pine green tones, and added a quick Night Mode toggle in the header and More menu.
+
+### One-Time Persistent Signing Setup for Fork Releases
+
+1. **Generate a private keystore**: Run `python3 tools/generate_signing_keystore.py --output-p12 ~/ts3-mobile-release-signing.p12` locally (or use the 1-click generator in the preview UI) to obtain a single-line Base64 keystore string and keep the `.p12` backup outside the git repository.
+2. **Add one GitHub Actions Secret**: In your fork's **Settings → Secrets and variables → Actions → New repository secret**, create `SIGNING_KEYSTORE_BASE64` with the generated Base64 value (store password and key alias are auto-detected by `release.yml`).
+3. **One-time switch from an old random-key build**: Before replacing a previously installed random-key APK for the first time, export your identity (`.ts3mbak`) under **Settings → Identity and backups** and your bookmarks (`.ts3mbkm`) under **Settings → Bookmark backup**. Once installed with `SIGNING_KEYSTORE_BASE64`, all future builds upgrade directly in-place or via **Settings → About and updates → Check for updates**.
 
 ---
 

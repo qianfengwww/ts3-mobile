@@ -1,6 +1,5 @@
 package io.github.ts3mobile.app.updates
 
-import io.github.ts3mobile.app.PROJECT_REPOSITORY
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.Instant
@@ -22,6 +21,7 @@ internal data class GitHubRelease(
 internal fun parseGitHubRelease(
     json: String,
     channel: UpdateChannel,
+    repository: String = UPDATE_REPOSITORY,
 ): GitHubRelease? {
     val candidates =
         if (channel == UpdateChannel.STABLE) {
@@ -37,7 +37,7 @@ internal fun parseGitHubRelease(
         }.maxByOrNull { Instant.parse(it.getString("published_at")) } ?: return null
     val tag = release.getString("tag_name")
     val page = release.getString("html_url")
-    require(isOfficialReleasePage(page) && uriPath(page) == "/$PROJECT_REPOSITORY/releases/tag/$tag")
+    require(isOfficialReleasePage(page, repository) && uriPath(page) == "/$repository/releases/tag/$tag")
     val assets = release.getJSONArray("assets")
     require(assets.length() <= 100)
     return GitHubRelease(
@@ -63,6 +63,7 @@ internal fun parseGitHubRelease(
 internal fun parseReleaseBuildInfo(
     json: String,
     release: GitHubRelease,
+    repository: String = UPDATE_REPOSITORY,
 ): UpdateRelease {
     val manifest = JSONObject(json)
     require(manifest.get("schemaVersion").toString() == "1")
@@ -73,7 +74,7 @@ internal fun parseReleaseBuildInfo(
     val filename = manifest.getString("apkFile")
     require(filename.endsWith(".apk"))
     val apk = requireNotNull(release.assets.singleOrNull { it.name == filename })
-    require(isOfficialReleaseAsset(apk.url, release.tag, filename))
+    require(isOfficialReleaseAsset(apk.url, release.tag, filename, repository))
     val digest = manifest.getString("apkSha256").lowercase().also(::requireDigest)
     apk.digest?.let { require(it == "sha256:$digest") }
     val signers = manifest.getJSONArray("signingCertificateSha256")

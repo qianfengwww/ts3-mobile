@@ -9,6 +9,20 @@ plugins {
 
 val audioComparison = providers.gradleProperty("audioComparison").orNull?.toBooleanStrict() ?: false
 val performanceQa = providers.gradleProperty("performanceQa").orNull?.toBooleanStrict() ?: false
+val releaseVersionCode =
+    providers.gradleProperty("releaseVersionCode").orNull?.takeIf { it.isNotBlank() }?.let { raw ->
+        requireNotNull(raw.toIntOrNull()?.takeIf { it > 0 }) {
+            "releaseVersionCode must be a positive integer."
+        }
+    } ?: 20
+val releaseVersionName =
+    providers.gradleProperty("releaseVersionName").orNull?.trim()?.takeIf { it.isNotEmpty() } ?: "1.5.0"
+val updateRepository =
+    providers.gradleProperty("updateRepository").orNull?.trim()?.takeIf { it.isNotEmpty() }?.also { repo ->
+        require(repo.matches(Regex("[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+"))) {
+            "updateRepository must match owner/repo."
+        }
+    } ?: "monet4070/ts3-mobile"
 val localProperties =
     Properties().apply {
         val file = rootProject.file("local.properties")
@@ -37,8 +51,8 @@ android {
         applicationId = "io.github.ts3mobile.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 20
-        versionName = "1.5.0"
+        versionCode = releaseVersionCode
+        versionName = releaseVersionName
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
@@ -46,6 +60,7 @@ android {
         manifestPlaceholders["appLabel"] = "@string/app_name"
         manifestPlaceholders["inviteScheme"] = "ts3server"
         buildConfigField("boolean", "AUDIO_COMPARISON", "false")
+        buildConfigField("String", "UPDATE_REPOSITORY", "\"$updateRepository\"")
     }
 
     signingConfigs {

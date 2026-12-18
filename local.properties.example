@@ -34,3 +34,6 @@ sdk.dir=C:\\Android\\Sdk
 # Build a side-by-side Debug package for device performance comparisons:
 # ./gradlew -PperformanceQa=true :app:assembleDebug
 # The flag is a Gradle command-line property and uses the .perfqa application ID.
+
+# Optional release metadata and fork in-app update repository overrides (Gradle CLI):
+# ./gradlew -PreleaseVersionCode=20001 -PreleaseVersionName=1.5.0 -PupdateRepository=owner/ts3-mobile :app:assembleRelease

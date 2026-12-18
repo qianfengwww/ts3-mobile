@@ -64,7 +64,12 @@ Markwon renders bounded Markdown to native text, including GFM tables/tasks and
 strikethrough; Compose supplies text scale and theme colors. Description links and
 images render labels/alt text without navigation or fetching. Explicit official
 release/download buttons retain navigation ownership. No HTML/image-loading plugin
-or WebView is used. See [ADR 0036](docs/decisions/0036-manual-update-checks.md).
+or WebView is used. `BuildConfig.UPDATE_REPOSITORY` (configured via `-PupdateRepository`,
+defaulting to `monet4070/ts3-mobile`) scopes update checks, asset verification and
+trusted GitHub redirects to the release repository without altering upstream attribution
+links in `ProjectLinks`, while `-PreleaseVersionCode` and `-PreleaseVersionName` let CI
+release builds assign monotonically increasing Android version codes. See
+[ADR 0036](docs/decisions/0036-manual-update-checks.md).
 
 ## Offline audio diagnostics
 
